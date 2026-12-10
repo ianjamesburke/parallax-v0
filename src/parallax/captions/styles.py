@@ -158,6 +158,27 @@ CAPTION_STYLES: dict[str, dict] = {
         "max_line_width": 0.84, **_SINGLE_LINE,
         "animation": {"type": "none"},
     },
+    "lyric": {
+        # Music-video lyric captions — Montserrat Black caps, white with black stroke,
+        # 2-4 words, the sung word on a purple highlight box, centered ~60% down.
+        "fontfile": "Montserrat-Black.ttf",
+        "fontcolor": "white",
+        "bordercolor": "black",
+        "borderw": 4,
+        "shadowx": 0,
+        "shadowy": 0,
+        "box": False,
+        "uppercase": True,
+        "highlight_color": "0x8A2BE2",
+        "highlight_padding": 10,
+        "x_expr": "(w-tw)/2",
+        "y_expr": "h*60/100-th",
+        "center_y": 0.60,
+        "safe_left": 0.08, "safe_right": 0.08, "safe_top": 0.12, "safe_bottom": 0.20,
+        "max_line_width": 0.86, **_SINGLE_LINE,
+        "max_words": 4, "three_word_rule": "any",
+        "animation": {"type": "none"},
+    },
     "soft": {
         # Soft — Montserrat SemiBold lowercase, no box/stroke, one narrow line and
         # a blurred drop shadow (shadow_blur is a gblur sigma; 0 = hard shadow). Static.

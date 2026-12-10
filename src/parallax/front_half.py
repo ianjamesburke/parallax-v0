@@ -15,6 +15,26 @@ def finding(id, severity, message, fix, blocked=False):
     return {"id": id, "severity": severity, "message": message, "fix": fix, "blocked": blocked}
 
 
+def format_check(c):
+    from .music_video import infer_format
+    info = infer_format(c["root"]); c["format"] = info
+    if info["explicit"]:
+        return
+    brief = c["root"] / "brief.yaml"
+    yield finding("format_missing", "warning", f"brief.yaml does not set format; inferred {info['format']} ({info['reason']}).",
+                  f"Set format: {info['format']} at the top of {brief} (formats: voiceover_ad, music_video; see `parallax guide`).")
+    if info["format"] == "music_video" and brief.is_file():
+        from .music_video import _load_brief_data
+        if not _load_brief_data(c["root"]).get("song_path"):
+            yield finding("format_unresolved", "error", "A song is supplied, but brief.yaml has neither format nor song_path, so it would be read as a voiceover ad.",
+                          f"Add format: music_video and song_path: <song file> to {brief}, or run `parallax segment --folder {c['root']}`.")
+
+
+def _is_music_video(c):
+    brief = c.get("brief")
+    return bool(brief) and brief.resolved_format == "music_video"
+
+
 def structure(c):
     for name, is_dir in (("brief.yaml", False), ("references", True), ("storyboard-package", True)):
         p = c["root"] / name
@@ -35,7 +55,7 @@ def schema(c):
 
 def script_coverage(c):
     brief, p = c.get("brief"), c["root"] / "script.txt"
-    if not brief or not p.is_file(): return
+    if not brief or not p.is_file() or _is_music_video(c): return
     a = " ".join(p.read_text(encoding="utf-8").split())
     b = " ".join(" ".join(s.vo_text for s in brief.script.scenes).split())
     # Permit whitespace introduced only at a scene boundary.
@@ -60,6 +80,8 @@ def media_names(c):
             elif p.suffix.lower() in {".mp4", ".mov", ".webm"}:
                 groups.setdefault(int(m.group(1)), []).append(p)
     brief = c.get("brief")
+    if _is_music_video(c):
+        return  # shots map source clips explicitly (clip_path + clip_in_s); Scene_NN files are sources, not shots
     if brief and (c["stage"] == "media" or groups):
         covered = {int(m.group(1)) for scene in brief.script.scenes if (m := re.fullmatch(r"Scene_(\d+)", scene.scene_id, re.IGNORECASE))}
         unused = sorted(set(groups) - covered)
@@ -108,6 +130,8 @@ def timing(c):
     from .pacing import estimate_timeline
     brief = c.get("brief")
     if not brief: return
+    if _is_music_video(c):
+        yield from music_timing(c); return
     timeline, _ = estimate_timeline([s.model_dump() for s in brief.script.scenes], brief.timing.estimate_wps, brief.timing.speed)
     c["timing"] = {"basis": "estimated", "estimate_wps": brief.timing.estimate_wps, "speed": brief.timing.speed, "handle_s": brief.timing.handle_s}
     yield finding("timing_basis", "info", f"Timing is estimated at {brief.timing.estimate_wps:g} words/s × {brief.timing.speed:g}; footage needs a {brief.timing.handle_s:g}s handle.", "Set timing.estimate_wps and timing.speed in brief.yaml to match measured audio when available.")
@@ -132,7 +156,76 @@ def timing(c):
                     yield finding("clip_short", "error", f"{path.name} is {duration:.2f}s; {scene.scene_id} needs {minimum:.2f}s.", f"Replace {path} with footage at least {minimum:.2f}s long.")
 
 
-CHECKS = (structure, schema, script_coverage, media_names, references, timing)
+def _probe_duration(path):
+    import subprocess
+    probe = shutil.which("ffprobe")
+    if not probe: return None
+    proc = subprocess.run([probe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)], capture_output=True, text=True)
+    try: return float(proc.stdout.strip()) if proc.returncode == 0 else 0.0
+    except ValueError: return 0.0
+
+
+def _ids(scenes, limit=8):
+    ids = [s.scene_id for s in scenes]
+    return ", ".join(ids[:limit]) + (f" and {len(ids) - limit} more" if len(ids) > limit else "")
+
+
+def music_timing(c):
+    """music_video: song coverage, whole-video pacing, footage length per shot (no looping), media mapping."""
+    from .pacing import review_full_pacing
+    brief, root = c["brief"], c["root"]
+    scenes = brief.script.scenes
+    song = Path(brief.song).expanduser(); song = song if song.is_absolute() else root / song
+    song_s = _probe_duration(song) if song.is_file() else None
+    if song_s is None and song.is_file():
+        yield finding("ffprobe_unavailable", "warning", "Song and clip durations could not be checked: ffprobe is unavailable.", "Install ffprobe and rerun parallax check.")
+    end = float(scenes[-1].end_s) if scenes else 0.0
+    if song_s and abs(song_s - end) > 0.5:
+        yield finding("song_coverage", "error", f"Scenes end at {end:.2f}s but {song.name} is {song_s:.2f}s; video length must equal song length.", f"Re-run parallax segment --folder {root} or extend the last scene's end_s to {song_s:.2f}.")
+    c["timing"] = {"basis": "song clock (music_video)", "song_s": song_s}
+    report = review_full_pacing([{"index": s.index, "start_s": s.start_s, "end_s": s.end_s} for s in scenes], song_s or end)
+    c["pacing"] = {k: v for k, v in report.items() if k != "warnings"}
+    yield finding("pacing", "info", f"{report['scene_count']} scenes (suggested {report['suggested_scene_count']}), {report['cuts_per_min']:.1f} cuts/min, mean {report['mean_s']:.2f}s, median {report['median_s']:.2f}s.", "")
+    for w in report["warnings"]:
+        yield finding(w["code"], w["severity"], w["message"], f"Edit start_s/end_s in {root / 'brief.yaml'} or re-run parallax segment --folder {root}.")
+    if not (root / "parallax/lyrics.json").is_file() and not brief.words_path:
+        yield finding("lyrics_missing", "warning", "No lyric timings: captions will be skipped.", f"Run parallax lyrics --folder {root}.")
+    unmapped = [s for s in scenes if not (s.clip_path or s.still_path or s.html_path or s.animate)]
+    if unmapped:
+        media = c["stage"] == "media"
+        yield finding("missing_media", "error" if media else "warning", f"{len(unmapped)} scene(s) have no footage or still: {_ids(unmapped)}.",
+                      "Set clip_path (+ clip_in_s) or still_path on each scene in brief.yaml.")
+    no_prompt = [s for s in scenes if not s.prompt.strip()]
+    if no_prompt:
+        yield finding("prompt_missing", "warning", f"{len(no_prompt)} scene(s) have no visual description: {_ids(no_prompt)}.", "Write one concrete visual per scene in prompt (see parallax guide music_video).")
+    durations = {}
+    for s in scenes:
+        if not s.clip_path: continue
+        path = Path(s.clip_path).expanduser(); path = path if path.is_absolute() else root / path
+        if not path.is_file(): continue  # reported by schema/validate
+        if path not in durations: durations[path] = _probe_duration(path)
+        dur = durations[path]
+        if not dur: continue
+        need, start = float(s.end_s) - float(s.start_s), float(s.clip_in_s or 0.0)
+        if dur - start + 0.02 < need:
+            yield finding("clip_short", "error", f"{s.scene_id}: {path.name} has {max(0.0, dur - start):.2f}s after clip_in_s {start:g} but the scene is {need:.2f}s. Music videos never loop or ping-pong footage; it would freeze on the last frame.",
+                          f"Lower clip_in_s to at most {max(0.0, dur - need):.2f}, shorten the scene, or use another clip/still.")
+    from .brief import source_key
+    framings = brief.music_video_framings()
+    invisible = [b for (a, fa), (b, fb) in zip(zip(scenes, framings), zip(scenes[1:], framings[1:]))
+                 if source_key(a) and source_key(a) == source_key(b) and fa == fb]
+    if invisible:
+        yield finding("invisible_cut", "warning", f"{len(invisible)} cut(s) join two shots of the same source with the same framing, so the cut does not read: {_ids(invisible)}.",
+                      "Use a different source, or remove the explicit framing so adjacent shots alternate wide/punch_in.")
+    repeats = [b for a, b in zip(scenes, scenes[1:]) if source_key(a) and source_key(a) == source_key(b)]
+    if repeats:
+        yield finding("repeated_source", "info", f"{len(repeats)} scene(s) show the same source as the previous scene (framing alternates): {_ids(repeats)}.", "Prefer a different clip or still between them.")
+    shots = {(s.clip_path, s.clip_in_s or 0.0) if s.clip_path else (s.still_path, None) for s in scenes if s.clip_path or s.still_path}
+    if shots:
+        yield finding("distinct_shots", "info", f"{len(shots)} distinct shots across {len(scenes)} scenes.", "")
+
+
+CHECKS = (format_check, structure, schema, script_coverage, media_names, references, timing)
 
 
 def check_folder(folder, stage="draft"):
@@ -141,7 +234,8 @@ def check_folder(folder, stage="draft"):
     for check in CHECKS: findings.extend(check(c))
     errors = [f for f in findings if f["severity"] == "error"]
     code = 2 if any(not e["blocked"] for e in errors) else 4 if errors else 0
-    return {"check_version": 1, "stage": stage, "status": "invalid" if code == 2 else "blocked" if code == 4 else "ok", "valid": not errors, "provider_calls": 0, "findings": findings, "timing": c.get("timing"), "exit_code": code}
+    return {"check_version": 1, "stage": stage, "status": "invalid" if code == 2 else "blocked" if code == 4 else "ok", "valid": not errors, "provider_calls": 0,
+            "format": c.get("format"), **({"pacing": c["pacing"]} if c.get("pacing") else {}), "findings": findings, "timing": c.get("timing"), "exit_code": code}
 
 def import_media(folder: str, source: str) -> dict:
     root, src = Path(folder).expanduser().resolve(), Path(source).expanduser().resolve()

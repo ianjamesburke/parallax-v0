@@ -29,6 +29,13 @@ from parallax import openrouter, runlog
 
 
 @pytest.fixture(autouse=True)
+def _no_forced_alignment(monkeypatch):
+    """Wire-shape tests: stub WhisperX alignment (it would load a model) — timing is not under test."""
+    from parallax import forced_align
+    monkeypatch.setattr(forced_align, "align_words", lambda *a, **k: [{"word": "hello", "start": 0.0, "end": 0.1}])
+
+
+@pytest.fixture(autouse=True)
 def _real_mode(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     monkeypatch.delenv("PARALLAX_TEST_MODE", raising=False)

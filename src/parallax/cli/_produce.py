@@ -65,7 +65,8 @@ def _plan_cmd(
     brief: Optional[str] = typer.Option(None, "--brief", help="Path to brief.yaml (default: <folder>/brief.yaml)."),
     out: Optional[str] = typer.Option(None, "--out", "--output", help="Override plan.yaml output path."),
     model: str = typer.Option("mid", "--model", help="Image model alias for the plan (default: mid)."),
-    caption_style: str = typer.Option("anton", "--caption-style", help="Caption preset name written into the plan (default: anton)."),
+    caption_style: Optional[str] = typer.Option(None, "--caption-style", help="Caption preset name written into the plan (default: anton; lyric captions for music_video)."),
+    no_captions: bool = typer.Option(False, "--no-captions", help="Write captions: skip into the plan (no burned captions)."),
     resolution: Optional[str] = typer.Option(None, "--resolution", help="Set output resolution in the generated plan, e.g. 480x854."),
     stills_only: bool = typer.Option(False, "--stills-only", help="Generate stills only (writes stills_only: true into plan); skips voiceover, animation, and assembly."),
 ) -> int:
@@ -75,7 +76,7 @@ def _plan_cmd(
     except ValueError as e:
         typer.echo(f"Error: {e}", err=True)
         return 2
-    return _run_plan_command(folder, brief, out, model, caption_style, resolution, stills_only=stills_only)
+    return _run_plan_command(folder, brief, out, model, caption_style, resolution, stills_only=stills_only, captions=False if no_captions else None)
 
 
 def _storyboard_cmd(
@@ -330,10 +331,11 @@ def _run_plan_command(
     brief: Optional[str],
     out: Optional[str],
     model: str,
-    caption_style: str,
+    caption_style: Optional[str],
     resolution: Optional[str] = None,
     *,
     stills_only: bool = False,
+    captions: Optional[bool] = None,
 ) -> int:
     from pathlib import Path
     from ..planner import plan_from_brief
@@ -356,6 +358,7 @@ def _run_plan_command(
             image_model=model,
             caption_style=caption_style,
             stills_only=stills_only,
+            captions=captions,
         )
     except Exception as e:
         print(f"Error: failed to plan from brief: {e}", file=sys.stderr)

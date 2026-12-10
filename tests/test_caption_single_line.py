@@ -60,7 +60,7 @@ def _capture_burn(monkeypatch, words, style, fontsize, **kw):
 
 # ─── defaults ────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("name", list(CAPTION_STYLES))
+@pytest.mark.parametrize("name", [n for n in CAPTION_STYLES if n != "lyric"])
 def test_every_preset_is_single_line_three_words_max(name):
     style = resolve_caption_style(name)
     assert style["max_lines"] == 1
@@ -69,8 +69,14 @@ def test_every_preset_is_single_line_three_words_max(name):
     assert style["three_word_rule"] == "function_words"
 
 
-def test_all_seven_presets_covered():
-    assert set(CAPTION_STYLES) == {"bangers", "impact", "bebas", "anton", "clean", "karaoke", "soft"}
+def test_lyric_preset_is_single_line_four_words_max():
+    # music_video lyric captions match the reference: 2-4 words per card.
+    style = resolve_caption_style("lyric")
+    assert style["max_lines"] == 1 and style["max_words"] == 4 and style["three_word_rule"] == "any"
+
+
+def test_all_presets_covered():
+    assert set(CAPTION_STYLES) == {"bangers", "impact", "bebas", "anton", "clean", "karaoke", "lyric", "soft"}
 
 
 # ─── chunking policy ─────────────────────────────────────────────────────
@@ -227,7 +233,7 @@ PA9_SEQUENCE = ["Here’s what a", "lip filler", "really does.", "Filler is a",
                 "gel injected", "into delicate", "lip tissue.", "It attracts"]
 
 
-@pytest.mark.parametrize("name", list(CAPTION_STYLES))
+@pytest.mark.parametrize("name", [n for n in CAPTION_STYLES if n != "lyric"])  # lyric: 2-4 words by design (test_music_video)
 @pytest.mark.parametrize("wpc", ["smart", 3])
 def test_default_policy_on_pa9_words(name, wpc):
     chunks = chunk_words(PA9, wpc, resolve_caption_style(name))

@@ -26,6 +26,8 @@ def estimate_timeline(scenes: list[dict[str, Any]], estimate_wps: float = 3.0, s
     estimated = False
     for position, scene in enumerate(scenes):
         duration = scene.get("duration_s")
+        if duration is None and scene.get("start_s") is not None and scene.get("end_s") is not None:
+            duration = float(scene["end_s"]) - float(scene["start_s"])  # music_video: declared song-clock timing
         if duration is None:
             estimated = True
             text = re.sub(r"\[[^\]]*\]", "", scene.get("vo_text", ""))
@@ -72,3 +74,49 @@ def review_opening_pacing(scenes: list[dict[str, Any]], timing_basis: str, first
     warnings = [{**w, "remedies": [dict(zip(("id", "how"), REMEDIES[w["code"]]))]} for w in warnings]
     return {"timing_basis": timing_basis, "cuts_before_6s": cuts,
             "warnings": warnings, "visual_review_prompts": list(VISUAL_REVIEW_PROMPTS)}
+
+
+# music_video targets, measured from the client's reference videos (17-21 cuts/min,
+# median shot 2.3-2.6s): aim for ~2.5s shots, allow 1.2-4.5s.
+MUSIC_TARGET_S = 2.5
+MUSIC_MIN_S = 1.2
+MUSIC_MAX_S = 4.5
+MUSIC_MAX_MEAN_S = 4.0
+MUSIC_MIN_COUNT_RATIO = 0.6
+
+
+def suggested_scene_count(song_s: float, target_s: float = MUSIC_TARGET_S) -> int:
+    return max(1, round(song_s / target_s))
+
+
+def review_full_pacing(scenes: list[dict[str, Any]], song_s: float | None = None, target_s: float = MUSIC_TARGET_S) -> dict[str, Any]:
+    """Whole-video pacing for music videos: cuts/min, mean/median shot, long holds.
+
+    Warnings carry a severity: `warning` for a single scene over MUSIC_MAX_S, `error`
+    when the cut as a whole is too slow (mean over MUSIC_MAX_MEAN_S, or fewer than
+    MUSIC_MIN_COUNT_RATIO x the suggested scene count).
+    """
+    durations = [float(s["end_s"]) - float(s["start_s"]) for s in scenes]
+    total = song_s if song_s else (float(scenes[-1]["end_s"]) if scenes else 0.0)
+    count = len(durations)
+    ordered = sorted(durations)
+    median = (ordered[count // 2] if count % 2 else (ordered[count // 2 - 1] + ordered[count // 2]) / 2) if count else 0.0
+    mean = sum(durations) / count if count else 0.0
+    cuts_per_min = (count - 1) / (total / 60) if total > 0 and count else 0.0
+    suggested = suggested_scene_count(total, target_s) if total > 0 else 0
+    warnings: list[dict[str, Any]] = []
+    for position, (scene, duration) in enumerate(zip(scenes, durations)):
+        if duration > MUSIC_MAX_S + 1e-6:
+            warnings.append({"code": "scene_too_long", "severity": "warning", "scene_index": scene.get("index", position),
+                             "duration_s": round(duration, 3),
+                             "message": f"Scene {scene.get('index', position)} holds {duration:.2f}s (max {MUSIC_MAX_S:g}s for this format). Split it at a word or beat."})
+    if mean > MUSIC_MAX_MEAN_S + 1e-6:
+        warnings.append({"code": "pacing_too_slow", "severity": "error",
+                         "message": f"Average shot is {mean:.2f}s (max {MUSIC_MAX_MEAN_S:g}s; target ~{target_s:g}s). Re-run `parallax segment` or split scenes."})
+    if suggested and count < MUSIC_MIN_COUNT_RATIO * suggested:
+        warnings.append({"code": "too_few_scenes", "severity": "error",
+                         "message": f"{count} scenes for a {total:.1f}s song; suggested {suggested} ({total:.1f}s / {target_s:g}s), minimum {int(MUSIC_MIN_COUNT_RATIO * suggested + 0.999)}."})
+    return {"scene_count": count, "suggested_scene_count": suggested, "duration_s": round(total, 3),
+            "cuts_per_min": round(cuts_per_min, 2), "mean_s": round(mean, 3), "median_s": round(median, 3),
+            "min_s": round(ordered[0], 3) if ordered else 0.0, "max_s": round(ordered[-1], 3) if ordered else 0.0,
+            "warnings": warnings}

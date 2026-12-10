@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 from typer.testing import CliRunner
 
@@ -202,3 +203,73 @@ def test_builtin_pdf_unicode_and_one_page_per_scene(tmp_path, monkeypatch):
     assert len(pdf) > 1000 and pdf.startswith(b'%PDF-')
     assert len(re.findall(rb'/Type\s*/Page\b', pdf)) == 3
     assert b'/FontFile2' in pdf
+
+
+def test_review_shares_only_one_pdf():
+    for args in (['guide'], ['guide', 'front_half']):
+        text = CliRunner().invoke(app, args).stdout
+        for phrase in ('Share ONLY the storyboard PDF', 'one attachment', 'short summary of open flags',
+                       'Stills go inside the PDF', 'Do not post individual stills or scene images in chat unless the requester asks'):
+            assert phrase in text
+        assert 'PDF and stills' not in text
+
+
+@pytest.mark.parametrize('text_only', [True, False])
+@pytest.mark.parametrize('with_stills', [True, False])
+def test_storyboard_review_metadata_all_renderings(tmp_path, monkeypatch, text_only, with_stills):
+    import re
+    import subprocess
+    from PIL import Image
+
+    make_project(tmp_path)
+    Image.new('RGB', (90, 160), 'red').save(tmp_path / 'reference.png')
+    data = {
+        'goal': 'Review metadata',
+        'references': [
+            {'id': 'brand_ui', 'kind': 'app_ui', 'description': 'Official app screen', 'status': 'missing'},
+            {'id': 'brand_logo', 'kind': 'logo', 'description': 'Official logo', 'status': 'supplied', 'paths': ['reference.png']},
+        ],
+        'script': {'scenes': [
+            {'index': 0, 'vo_text': 'First.', 'prompt': 'A landscape', 'refs': ['brand_ui', 'brand_logo']},
+            {'index': 1, 'vo_text': 'Second.', 'prompt': 'A graphic', 'scene_type': 'motion_graphic', 'clip_path': 'graphic.mp4', 'refs': ['brand_logo']},
+            {'index': 2, 'vo_text': 'Third.', 'prompt': 'Supplied footage', 'generation_method': 'external'},
+        ]},
+    }
+    if with_stills:
+        for scene in data['script']['scenes']:
+            scene['still_path'] = 'reference.png'
+    path = tmp_path / 'brief.yaml'
+    path.write_text(yaml.safe_dump(data))
+    monkeypatch.setattr('parallax.storyboard_package.find_pdf_renderer', lambda: None)
+    result = write_package(path, tmp_path, tmp_path / 'storyboard-package', text_only=text_only, pdf=True)
+    html = (tmp_path / 'storyboard-package/storyboard.html').read_text()
+    assert re.findall(r'<h2>(Scene \d+)</h2>', html) == ['Scene 01', 'Scene 02', 'Scene 03']
+    assert html.count('class="frame-mat"') == 3
+    assert ('<img ' in html) == with_stills
+    assert result['pdf_renderer'] == 'builtin'
+    pdf_text = subprocess.run(['pdftotext', '-layout', result['pdf'], '-'], check=True, capture_output=True, text=True).stdout
+    for output in (html, pdf_text):
+        for phrase in ('generated shot', 'motion graphic', 'supplied clip', 'Scene type',
+                       'Brand reference', 'brand_ui (missing)', 'brand_logo (supplied)',
+                       'References not needed', 'References needed: Official app screen'):
+            assert phrase in output
+    pages = pdf_text.split('\f')
+    assert len(pages) == 5  # cover + three scenes + trailing form feed
+    assert 'References needed: Official app screen' in pages[0]
+    for page, kind in zip(pages[1:4], ('generated shot', 'motion graphic', 'supplied clip')):
+        assert kind in page and 'Brand reference' in page
+    assert 'References needed:' in pages[1]
+    assert 'References not needed' in pages[2] and 'References not needed' in pages[3]
+
+
+@pytest.mark.parametrize('fields, expected', [
+    ({'clip_path': 'locked.mp4'}, 'supplied clip'),
+    ({'generation_method': 'provided'}, 'supplied clip'),
+    ({'generation_method': 'direct_clip'}, 'supplied clip'),
+    ({'generation_method': 'image_to_video'}, 'generated shot'),
+    ({'generation_method': 'local_graphic'}, 'motion graphic'),
+])
+def test_review_scene_type_sources(fields, expected):
+    from parallax.brief import BriefScene
+    from parallax.storyboard import scene_type_label
+    assert scene_type_label(BriefScene(index=0, vo_text='Hello', prompt='A view', **fields)) == expected

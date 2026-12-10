@@ -39,7 +39,7 @@ def validate_brief(brief_path: str | Path, folder: str | Path) -> dict:
     if not brief.brand and any(x in (brief.goal + " " + " ".join(s.prompt for s in brief.script.scenes)).lower() for x in ("app", "product", "brand", "cta")):
         warnings.append({"code": "brand_assets_missing", "message": "Product/app briefs need a brand block with real assets; run `parallax guide brand`."})
 
-    for field in ("audio_path", "words_path"):
+    for field in ("audio_path", "words_path", "song_path"):
         value = getattr(brief, field)
         if value:
             path = Path(value).expanduser()
@@ -72,6 +72,12 @@ def validate_brief(brief_path: str | Path, folder: str | Path) -> dict:
                     "field": f"script.scenes[{scene.index}].image_refs[{j}]",
                     "message": f"file not found: {ref_path}",
                 })
+
+    if brief.resolved_format == "music_video":
+        from .pacing import review_full_pacing
+        report = review_full_pacing([{"index": sc.index, "start_s": sc.start_s, "end_s": sc.end_s} for sc in brief.script.scenes])
+        warnings.extend({**w, "field": "script.scenes"} for w in report["warnings"])
+        return {**_result(errors, warnings), "format": "music_video", "full_pacing": {k: v for k, v in report.items() if k != "warnings"}}
 
     from .pacing import estimate_timeline, review_opening_pacing
     timeline, basis = estimate_timeline([scene.model_dump() for scene in brief.script.scenes], brief.timing.estimate_wps, brief.timing.speed)

@@ -2,6 +2,31 @@
 
 Newest releases appear first.
 
+## [0.8.0] — 2026-12-09
+
+### Added
+- feat: `music_video` format. A supplied song drives time-based scenes (`start_s`/`end_s`, optional `lyric`, no `vo_text`); the song plays untouched at 1.0x (no TTS, speed-up, loudness pass or narration alignment); cuts land on scene times; video length equals song length.
+- feat: format lock. Brief `format: voiceover_ad | music_video` (default voiceover_ad) and `song_path`. Inferred as music_video when a song is supplied (song.*/music.*, song_path, or audio_path) with no script.txt or vo_text. `parallax check` prints the resolved format and why, warns when `format:` is missing, and errors when a song is supplied but the brief would read as a voiceover ad.
+- feat: `parallax lyrics` times sung words locally (faster-whisper, no paid API) and writes `parallax/lyrics.json`; a supplied `lyrics.txt` is the text truth, fuzzily aligned to the transcript, and lines the transcript missed are re-spread. `--words` imports existing timings.
+- feat: `parallax segment` cuts the song into ~2.5s scenes (1.2–4.5s, `--target`): lyric lines, long lines split at word/phrase boundaries, instrumental intro/gaps/outro as their own scenes, short scenes merged; writes brief.yaml scenes and `parallax/segments.yaml` and prints the suggested scene count.
+- feat: per-scene `clip_in_s` (source in-point) so one clip supplies several shots; stills get a slow 6% push-in.
+- feat: framing alternation: adjacent shots from the same source alternate wide / 1.25x punch-in (per-scene `framing` override); `parallax check` warns `invisible_cut` when they would not read.
+- feat: `lyric` caption style (music_video default): 2–4 words, bold white caps, purple highlight box on the sung word, centered ~60% down, breaking at lyric line ends. `parallax plan --no-captions` or brief `captions: false` turns captions off.
+- feat: whole-video pacing check for music_video in `parallax check`/`validate`/storyboard: cuts/min, mean/median shot; warns on scenes over 4.5s; errors when the mean exceeds 4s or there are fewer than 0.6× the suggested scenes. Also checks song coverage, footage length per shot, and missing media.
+- docs: `parallax guide` starts with "step 0: pick the format"; new `parallax guide music_video` topic with storyboard prompt wording for music videos. README install note (not the retired `parallax-cli`) and music-video quick path.
+
+### Changed
+- fix: music_video never loops or ping-pongs footage; a too-short clip holds its last frame as a last resort and `check` reports it as `clip_short`.
+- fix: storyboard shows a Lyric column for music videos and does not flag "montage"/"collage" as compound direction.
+- tests: live provider tests run only with `PARALLAX_LIVE_TESTS=1`, independent of `OPENROUTER_API_KEY` in the environment.
+
+## [0.7.8] — 2026-11-04
+
+### Changes
+- docs: share only the unified storyboard PDF as one review attachment, with a short summary of open flags; keep stills inside it unless the requester asks for individual images.
+- fix: show scene type and explicit brand-reference requirements with project reference IDs and missing/supplied status in HTML and bundled PDF renderings. Include a References needed cover summary on every rendering path, including when none are missing.
+- tests: pin PDF-only review guidance and metadata with and without stills, including the bundled PDF fallback.
+
 ## [0.7.7] — 2026-11-04
 
 ### Changes

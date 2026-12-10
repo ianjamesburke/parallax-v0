@@ -106,7 +106,7 @@ def _chunk_words(
         current.append(word)
         letters += length
         following = words[index + 1]["word"] if index + 1 < len(words) else ""
-        if _ends_phrase(word["word"], following):
+        if _ends_phrase(word["word"], following) or word.get("line_end"):
             chunks.append(_chunk_from(current))
             current = []
             letters = 0
@@ -195,7 +195,7 @@ def _phrases(words: list[dict]) -> list[list[dict]]:
     for index, word in enumerate(words):
         current.append(word)
         following = words[index + 1]["word"] if index + 1 < len(words) else ""
-        if _ends_phrase(word["word"], following):
+        if _ends_phrase(word["word"], following) or word.get("line_end"):  # e.g. a lyric line end
             phrases.append(current)
             current = []
     if current:

@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import __version__
-from .guide_topics import TOPICS
+from .guide_topics import FORMAT_STEP, TOPICS
 from .reference_gates import DETECTION
 
 _BRIEF = {
@@ -49,7 +49,7 @@ _BRIEF = {
         "note": "No command parses a script file; the operator maps it into brief.yaml by this rule.",
         "headline": "A labeled Headline:/H: section becomes top-level `headline`: opening on-screen text, never spoken, never in vo_text. It is fully opaque on frame 0 by default; use `headline_fade_in_s` only for an explicit override.",
         "narration": "Body text becomes scene `vo_text`, split across scenes at word boundaries; the scenes' vo_text joined in order must equal the body text exactly. Do not paraphrase.",
-        "direction_only_beats": "A beat with direction but no narration cannot be its own scene. vo_text is required; an empty vo_text passes the schema but alignment gives that scene about 0.05s, and a brief has no duration field. Split a neighboring scene's vo_text at a word boundary to give the beat narration, or pin duration_s by hand in plan.yaml after planning.",
+        "direction_only_beats": "voiceover_ad only (music_video scenes are time-based; see `parallax guide music_video`). A beat with direction but no narration cannot be its own scene. vo_text is required; an empty vo_text passes the schema but alignment gives that scene about 0.05s, and a brief has no duration field. Split a neighboring scene's vo_text at a word boundary to give the beat narration, or pin duration_s by hand in plan.yaml after planning.",
         "direction": "Visual direction is authored into scene `prompt` (and `motion_prompt` for animation). On-screen copy goes in `on_screen_text`.",
     },
     "brief_fields": {
@@ -62,7 +62,7 @@ _BRIEF = {
         "style": "Put shared visual art direction once in brief `visual_style`; keep scene prompts specific to each scene. Plan `style` and `style_hint` steer voice synthesis only.",
         "headline": "The production headline overlay lasts through the first scene and is fully visible from frame 0 by default. Do not ask for a headline or opening title fade-in unless it is explicitly requested.",
         "identity": "Keep an existing project title. Otherwise propose a short `concept_name` as a proposal; accept a user-supplied `concept_id` and never invent one. The storyboard heading and browser tab use them; keep the longer objective in `goal`.",
-        "script_from_scratch": "For a concept with no script, propose a concise platform-appropriate version first: a specific visual or action hook in the first 1-2s, the tension or benefit on screen early, a varied beat before attention drops, a clean final CTA beat. Prefer a 15-45s first cut; for longer scripts offer concrete short versions before generating.",
+        "script_from_scratch": "For a concept with no script, propose a concise platform-appropriate version first: a specific visual or action hook in the first 1-2s, the tension or benefit on screen early, a varied beat before attention drops, a clean final CTA beat. Prefer a 15-45s first cut (voiceover_ad; a music video runs the song's length); for longer scripts offer concrete short versions before generating.",
         "reference_provenance": "Record every reference in assets.provided with origin (supplied | generated | official), review_status (pending | approved), and source_url for web sources. `provided` means the file exists as an input even if generated earlier. Branded concepts typically need customer branding (official logos, wordmarks, app icons, UI screenshots, product photos, and brand colors/guidelines). When not already supplied in the project folder, use Google/web search or a verified app-store listing to pull official brand references into `references/official/` and record their `source_url`; generated approximations are not official assets. Keep original sources and the prompt, model, and billed cost of any generated reference.",
         "reference_sets": "To turn a style sample into a consistent character or world, a small reusable set (a clean character sheet plus one environment frame) can be generated within the authorized budget (paid) and shown as pending candidates in the storyboard. Use approved assets as per-scene image_refs instead of repeatedly feeding a broad screenshot with unrelated characters and text.",
         "global_vs_scene_refs": "Global character/product references merge with scene references. For mixed character shots and diagrams prefer explicit per-scene image_refs and no global character or product asset, so unrelated images do not condition graphics.",
@@ -237,7 +237,8 @@ def build_guide(group: Any, topic: str | None = None) -> dict:
         return {**header, "topic": topic, "stage": stage, **({"brief": _BRIEF} if topic == "brief" else {})}
     return {
         **header,
-        "start_here": "For storyboard and stills review before animated scene/video generation, read `parallax guide front_half`. For supplied footage and voiceover, read `parallax guide footage_job`.",
+        "step_0_pick_the_format": FORMAT_STEP,
+        "start_here": "For review, share ONLY the storyboard PDF as one attachment with a short summary of open flags (references needed, ambiguous takes). Stills go inside the PDF; do not post individual stills or scene images in chat unless the requester asks. Before animated scene/video generation, read `parallax guide front_half`. For supplied footage and voiceover, read `parallax guide footage_job`.",
         "agent_defaults": TOPICS["front_half"]["agent_defaults"],
         "front_half_workflow": TOPICS["front_half"],
         "invocation": "`parallax` stands for however you run this checkout or install, e.g. `uv run parallax`.",

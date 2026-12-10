@@ -1,15 +1,20 @@
 # Parallax
 
-Agentic creative production CLI. A brief goes in, a finished short-form video comes out — stills, voiceover, animated clips, captions, headline, all routed through OpenRouter.
+Agentic creative production CLI. A brief goes in, a finished short-form video comes out — stills, voiceover, animated clips, captions, headline, all routed through OpenRouter. Two formats: **voiceover ads** (a script drives the cut) and **music videos** (a supplied song drives a fast lyric-timed cut with lyric captions; `parallax guide music_video`).
 
 ## For agents (Muse, Claude, Codex, etc.)
+
+First, install or upgrade this repo, then run `parallax guide` (it starts with step 0: pick the format). Not `ianjamesburke/parallax-cli` — that is an old, retired project.
 
 ```sh
 command -v uv || curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 uv tool install --python 3.11 --force "parallax[align] @ git+https://github.com/ianjamesburke/parallax-v0"
 parallax --version
+parallax guide
 ```
+
+For a music video ("here is the song, make the video"): set `format: music_video`, put the song at `P/song.mp3` (and `P/lyrics.txt` if you have the lyrics), then `parallax lyrics --folder P` → `parallax segment --folder P` → map footage per scene (`clip_path` + `clip_in_s`, or `still_path`) → `parallax check --folder P --stage media` → `parallax plan` → `parallax produce`. The song plays untouched at 1.0x, cuts land on lyric lines (~2.5s shots), lyric captions are on. Full steps: `parallax guide music_video`.
 
 For a job with supplied footage (numbered `Scene_NN` clips, a script, and a recorded voiceover):
 
@@ -27,19 +32,21 @@ For a script-to-video job, run `parallax guide front_half`, write the brief, and
 
 Before the first review, make the stills with Parallax if OPENROUTER_API_KEY is set. Parallax still generation (`parallax plan --folder P --stills-only`, then `parallax produce --folder P --plan P/parallax/scratch/plan.yaml --stills-only`) needs OPENROUTER_API_KEY and spends money; plan itself is local. Without a key, generate stills with your own image tools before the first review and import them as each scene's still_path. Never stall asking for a key. Name images Scene_NN.jpg or Scene_NN.png and run `parallax assets import --folder P --from STILLS_DIR`. Import copies files to P/parallax/assets/ but does not set still_path. Set each scene's still_path in P/brief.yaml, e.g. still_path: parallax/assets/Scene_01.png. Use the actual filename from import-manifest.json (collisions become Scene_NN_take02 etc.); paths are relative to P. Before the first review, run `parallax storyboard --folder P --text-only --pdf` to render the storyboard PDF with the stills. For Parallax-generated stills, set each brief scene’s still_path to its generated file relative to P; no extra import copy is needed.
 
-Show the storyboard PDF and stills to the requester in chat for review. Do not upload them anywhere unless asked. Stop at storyboard approval, before any animated scene/video generation or other paid video spend.
+Share ONLY the storyboard PDF as one attachment in chat, with a short summary of open flags (references needed, ambiguous takes). Stills go inside the PDF. Do not post individual stills or scene images in chat unless the requester asks. Do not upload them anywhere unless asked. Stop at storyboard approval, before any animated scene/video generation or other paid video spend.
 
 After approval, generate animated scenes with the requester's tool (e.g. Google Flow), or with Parallax if a key is set. Name the clips Scene_NN.mp4 and bring them in with `parallax assets import --folder P --from MEDIA_DIR`; then update the brief and run brief → check → plan → produce via `parallax guide footage_job`, supplying voiceover for the zero-provider-cost footage flow. Follow the footage steps above to watch the MP4, mirror the project folder to Drive, and reply with both links.
 
 ## Start here (agents)
 
-Run `parallax guide` first. It explains the front-half workflow and review boundary.
+1. Install or upgrade: `uv tool install --python 3.11 --force "parallax[align] @ git+https://github.com/ianjamesburke/parallax-v0"`. Not `ianjamesburke/parallax-cli` — that is an old, retired project.
+2. Run `parallax guide` first. Step 0 picks the format (voiceover_ad or music_video); then it explains the front-half workflow and review boundary.
 
 ```sh
 curl -LsSf https://raw.githubusercontent.com/ianjamesburke/parallax-v0/main/install.sh | sh   # install
 parallax guide        # first: author a brief and drive the pipeline
 parallax --help       # every command
 parallax guide footage_job  # produce a project from supplied footage and voiceover
+parallax guide music_video  # cut a music video on a supplied song
 PARALLAX_TEST_MODE=1 parallax produce --folder ./my-project --brief ./my-project/brief.yaml   # free stub run, try this first
 parallax update       # upgrade later
 ```

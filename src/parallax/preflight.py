@@ -204,7 +204,7 @@ def compute_preflight(
         if not plan.get("audio_supplied") and float(plan.get("voice_speed", 1.0)) != 1.0:
             locked_audio_warnings.append("voice_speed ignored — audio is locked")
         trim_pauses = plan.get("trim_pauses", True)
-        if trim_pauses is not False:
+        if trim_pauses is not False and plan.get("format") != "music_video":
             audio_path_val = plan.get("audio_path", "")
             locked_audio_warnings.append(
                 f"trim_pauses ignored — audio is locked. "
