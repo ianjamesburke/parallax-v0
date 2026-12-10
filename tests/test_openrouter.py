@@ -88,10 +88,7 @@ def test_allow_fallback_exhausts_the_full_image_chain(monkeypatch, tmp_path):
     assert len(calls) > 1
 
 
-@pytest.mark.skipif(
-    "OPENROUTER_API_KEY" not in __import__("os").environ,
-    reason="real-mode integration test; set OPENROUTER_API_KEY to enable.",
-)
+@pytest.mark.live
 def test_image_real_mode_round_trip(monkeypatch, tmp_path):
     """End-to-end: hit OpenRouter, get back a real PNG. Uses `draft` alias
     (google/gemini-2.5-flash-image, verified hosted on OpenRouter)."""

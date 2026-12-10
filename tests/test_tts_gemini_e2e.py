@@ -14,10 +14,8 @@ import os
 
 import pytest
 
-_NEEDS_KEY = pytest.mark.skipif(
-    "OPENROUTER_API_KEY" not in os.environ,
-    reason="real-mode integration test; set OPENROUTER_API_KEY to enable.",
-)
+# Live (paid) test: runs only with PARALLAX_LIVE_TESTS=1 (see conftest), and then needs a real key.
+_NEEDS_KEY = pytest.mark.live
 
 
 @pytest.fixture(autouse=True)

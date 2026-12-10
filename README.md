@@ -1,15 +1,20 @@
 # Parallax
 
-Agentic creative production CLI. A brief goes in, a finished short-form video comes out — stills, voiceover, animated clips, captions, headline, all routed through OpenRouter.
+Agentic creative production CLI. A brief goes in, a finished short-form video comes out — stills, voiceover, animated clips, captions, headline, all routed through OpenRouter. Two formats: **voiceover ads** (a script drives the cut) and **music videos** (a supplied song drives a fast lyric-timed cut with lyric captions; `parallax guide music_video`).
 
 ## For agents (Muse, Claude, Codex, etc.)
+
+First, install or upgrade this repo, then run `parallax guide` (it starts with step 0: pick the format). Not `ianjamesburke/parallax-cli` — that is an old, retired project.
 
 ```sh
 command -v uv || curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 uv tool install --python 3.11 --force "parallax[align] @ git+https://github.com/ianjamesburke/parallax-v0"
 parallax --version
+parallax guide
 ```
+
+For a music video ("here is the song, make the video"): set `format: music_video`, put the song at `P/song.mp3` (and `P/lyrics.txt` if you have the lyrics), then `parallax lyrics --folder P` → `parallax segment --folder P` → map footage per scene (`clip_path` + `clip_in_s`, or `still_path`) → `parallax check --folder P --stage media` → `parallax plan` → `parallax produce`. The song plays untouched at 1.0x, cuts land on lyric lines (~2.5s shots), lyric captions are on. Full steps: `parallax guide music_video`.
 
 For a job with supplied footage (numbered `Scene_NN` clips, a script, and a recorded voiceover):
 
@@ -33,13 +38,15 @@ After approval, generate animated scenes with the requester's tool (e.g. Google 
 
 ## Start here (agents)
 
-Run `parallax guide` first. It explains the front-half workflow and review boundary.
+1. Install or upgrade: `uv tool install --python 3.11 --force "parallax[align] @ git+https://github.com/ianjamesburke/parallax-v0"`. Not `ianjamesburke/parallax-cli` — that is an old, retired project.
+2. Run `parallax guide` first. Step 0 picks the format (voiceover_ad or music_video); then it explains the front-half workflow and review boundary.
 
 ```sh
 curl -LsSf https://raw.githubusercontent.com/ianjamesburke/parallax-v0/main/install.sh | sh   # install
 parallax guide        # first: author a brief and drive the pipeline
 parallax --help       # every command
 parallax guide footage_job  # produce a project from supplied footage and voiceover
+parallax guide music_video  # cut a music video on a supplied song
 PARALLAX_TEST_MODE=1 parallax produce --folder ./my-project --brief ./my-project/brief.yaml   # free stub run, try this first
 parallax update       # upgrade later
 ```

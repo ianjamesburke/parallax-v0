@@ -241,7 +241,8 @@ def test_existing_clips_entry_point_is_on_first_screen_of_guide_and_help(capsys)
     assert cli.main(["guide"]) == 0
     raw = capsys.readouterr().out
     guide = json.loads(raw)
-    assert list(guide)[:3] == ["guide_version", "cli_version", "start_here"]
+    # Step 0 (pick the format) comes first; the footage entry point follows immediately.
+    assert list(guide)[:4] == ["guide_version", "cli_version", "step_0_pick_the_format", "start_here"]
     assert "parallax guide footage_job" in guide["start_here"]
     assert raw.index("start_here") < raw.index('"stages"')
     assert cli.main(["--help"]) == 0

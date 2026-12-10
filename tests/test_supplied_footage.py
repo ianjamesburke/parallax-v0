@@ -185,6 +185,7 @@ def test_unused_clips_warn_and_media_check_passes(tmp_path, monkeypatch, capsys,
     from parallax import cli
 
     data = project(tmp_path)
+    data['format'] = 'voiceover_ad'  # explicit format: otherwise check also warns format_missing
     reference = tmp_path / 'references/style.png'
     reference.write_bytes(b'reference')
     data['assets'] = {'provided': [{'path': 'references/style.png', 'kind': 'style_ref'}]}
