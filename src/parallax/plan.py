@@ -142,6 +142,9 @@ class PlanScene(BaseModel):
     clip_trim_start_s: float | Literal["auto"] | None = None
     clip_trim_end_s: float | None = None
 
+    # Static punch-in crop factor (music_video framing alternation); None = full frame.
+    punch_in: float | None = Field(default=None, ge=1.0, le=2.0)
+
     # Ken Burns / zoom
     zoom_direction: str | None = None
     zoom_amount: float | None = None

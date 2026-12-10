@@ -67,6 +67,7 @@ class SceneRuntime:
     clip_trim_end_s: float | None = None
     zoom_direction: str | None = None
     zoom_amount: float | None = None
+    punch_in: float | None = None
     video_references: list[str] | None = None
     reference_images: list[str] | None = None
     # Plan-pinned scene length. When unset, clips are generated at DEFAULT_CLIP_DURATION_S
@@ -588,6 +589,8 @@ def stage_stills(plan: dict[str, Any], settings: Settings, state: PipelineState)
             scene_rt.zoom_direction = s["zoom_direction"]
         if s.get("zoom_amount") is not None:
             scene_rt.zoom_amount = float(s["zoom_amount"])
+        if s.get("punch_in"):
+            scene_rt.punch_in = float(s["punch_in"])
         if s.get("video_references"):
             scene_rt.video_references = s["video_references"]
         if s.get("reference_images"):
@@ -1796,7 +1799,7 @@ _KNOWN_SCENE_FIELDS = {
     # no still_path driving frame_images (i.e. pure text-to-video scenes). Distinct
     # from reference_images, which is the image-gen still-frame reference field.
     "video_references",
-    "zoom_direction", "zoom_amount",
+    "zoom_direction", "zoom_amount", "punch_in",
     # Per-scene aspect override — defaults to plan.aspect when absent.
     "aspect",
     # Transitions — per-scene entry transition (xfade). None = hard cut.

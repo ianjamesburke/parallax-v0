@@ -152,7 +152,7 @@ def test_planner_karaoke_captions_and_no_autowire(tmp_path):
     (assets / "Scene_01.mp4").write_bytes(b"x")
     (assets / "import-manifest.json").write_text(json.dumps([{"scene_id": "Scene_01", "filename": "Scene_01.mp4", "preferred": False}]))
     plan = yaml.safe_load(plan_from_brief(tmp_path / "brief.yaml", tmp_path).plan_path.read_text())
-    assert plan["caption_style"] == "karaoke" and plan["words_path"] == "parallax/lyrics.json"
+    assert plan["caption_style"] == "lyric" and plan["words_path"] == "parallax/lyrics.json"
     assert "clip_path" not in plan["scenes"][0] and "captions" not in plan
     plan = yaml.safe_load(plan_from_brief(tmp_path / "brief.yaml", tmp_path, captions=False).plan_path.read_text())
     assert plan["captions"] == "skip"
@@ -242,7 +242,7 @@ def test_check_music_video_errors_on_slow_cut_and_short_clip(tmp_path):
     result = check_folder(tmp_path, "media")
     ids = {f["id"]: f["severity"] for f in result["findings"]}
     assert ids["pacing_too_slow"] == "error" and ids["too_few_scenes"] == "error" and ids["clip_short"] == "error"
-    assert ids["repeated_clip"] == "warning" and result["pacing"]["cuts_per_min"] == pytest.approx(6.25, abs=0.05)
+    assert ids["repeated_source"] == "info" and "invisible_cut" not in ids and result["pacing"]["cuts_per_min"] == pytest.approx(6.25, abs=0.05)
     assert result["status"] == "invalid"
 
 
@@ -293,3 +293,45 @@ def test_align_lyrics_spreads_a_line_the_transcript_missed():
     missed = lines[1]
     assert missed["end"] - missed["start"] > 1.0
     assert lines[2]["start"] >= missed["end"]
+
+
+def test_same_source_alternates_framing_and_check_warns_when_forced():
+    data = _mv_brief()
+    data["script"]["scenes"] = [{"index": i, "start_s": i * 2.0, "end_s": (i + 1) * 2.0, "clip_path": "clips/Scene_07.mp4", "clip_in_s": i * 2.0} for i in range(3)]
+    data["script"]["scenes"].append({"index": 3, "start_s": 6.0, "end_s": 8.0, "still_path": "stills/Scene_07.jpg"})
+    brief = Brief.model_validate(data)
+    assert brief.music_video_framings() == ["wide", "punch_in", "wide", "punch_in"]
+    plan = brief.to_plan_skeleton()
+    assert [s.get("punch_in") for s in plan["scenes"]] == [None, 1.25, None, 1.25]
+    data["script"]["scenes"][1]["framing"] = "wide"
+    assert Brief.model_validate(data).music_video_framings()[:2] == ["wide", "wide"]
+
+
+@pytest.mark.skipif(not FFMPEG, reason="ffmpeg required")
+def test_check_warns_invisible_cut(tmp_path):
+    for d in ("references", "storyboard-package", "clips"):
+        (tmp_path / d).mkdir()
+    _tone(tmp_path / "song.mp3", 6.0)
+    _clip(tmp_path / "clips/a.mp4", 8.0)
+    scenes = [{"index": i, "start_s": i * 2.0, "end_s": (i + 1) * 2.0, "prompt": "p", "clip_path": "clips/a.mp4", "clip_in_s": i * 2.0, "framing": "wide"} for i in range(3)]
+    (tmp_path / "brief.yaml").write_text(yaml.safe_dump({"goal": "g", "format": "music_video", "song_path": "song.mp3", "script": {"scenes": scenes}}))
+    ids = {f["id"]: f["severity"] for f in check_folder(tmp_path, "media")["findings"]}
+    assert ids["invisible_cut"] == "warning"
+
+
+@pytest.mark.skipif(not FFMPEG, reason="ffmpeg required")
+def test_punch_in_clip_assembles(tmp_path):
+    from parallax import assembly
+    _clip(tmp_path / "a.mp4", 3.0)
+    scenes = [{"index": 0, "clip_path": str(tmp_path / "a.mp4"), "start_s": 0.0, "end_s": 1.0, "duration_s": 1.0, "no_loop": True, "punch_in": 1.25}]
+    out = assembly.ken_burns_assemble(json.dumps(scenes), None, str(tmp_path / "out.mp4"), resolution="180x320")
+    assert Path(out).is_file()
+
+
+def test_lyric_caption_style():
+    from parallax.captions.chunker import chunk_words
+    from parallax.captions.styles import resolve_caption_style
+    style = resolve_caption_style("lyric")
+    assert style["center_y"] == 0.60 and style["uppercase"] and style["highlight_color"]
+    words = [{"word": w, "start": i * 0.3, "end": i * 0.3 + 0.25} for i, w in enumerate("she never talks about dieting she eats dessert".split())]
+    assert max(len(c["text"].split()) for c in chunk_words(words, "smart", style)) == 4

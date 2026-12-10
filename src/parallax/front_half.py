@@ -210,9 +210,16 @@ def music_timing(c):
         if dur - start + 0.02 < need:
             yield finding("clip_short", "error", f"{s.scene_id}: {path.name} has {max(0.0, dur - start):.2f}s after clip_in_s {start:g} but the scene is {need:.2f}s. Music videos never loop or ping-pong footage; it would freeze on the last frame.",
                           f"Lower clip_in_s to at most {max(0.0, dur - need):.2f}, shorten the scene, or use another clip/still.")
-    repeats = [b for a, b in zip(scenes, scenes[1:]) if a.clip_path and a.clip_path == b.clip_path]
+    from .brief import source_key
+    framings = brief.music_video_framings()
+    invisible = [b for (a, fa), (b, fb) in zip(zip(scenes, framings), zip(scenes[1:], framings[1:]))
+                 if source_key(a) and source_key(a) == source_key(b) and fa == fb]
+    if invisible:
+        yield finding("invisible_cut", "warning", f"{len(invisible)} cut(s) join two shots of the same source with the same framing, so the cut does not read: {_ids(invisible)}.",
+                      "Use a different source, or remove the explicit framing so adjacent shots alternate wide/punch_in.")
+    repeats = [b for a, b in zip(scenes, scenes[1:]) if source_key(a) and source_key(a) == source_key(b)]
     if repeats:
-        yield finding("repeated_clip", "warning", f"{len(repeats)} scene(s) reuse the previous scene's clip: {_ids(repeats)}.", "Alternate source clips between consecutive scenes, or use a still.")
+        yield finding("repeated_source", "info", f"{len(repeats)} scene(s) show the same source as the previous scene (framing alternates): {_ids(repeats)}.", "Prefer a different clip or still between them.")
     shots = {(s.clip_path, s.clip_in_s or 0.0) if s.clip_path else (s.still_path, None) for s in scenes if s.clip_path or s.still_path}
     if shots:
         yield finding("distinct_shots", "info", f"{len(shots)} distinct shots across {len(scenes)} scenes.", "")

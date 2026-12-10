@@ -66,6 +66,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 _ALLOWED_ASPECTS = ("9:16", "16:9", "1:1", "4:3", "3:4")
+PUNCH_IN_ZOOM = 1.25  # music_video punch-in crop between adjacent shots from one source
+
+
+def source_key(scene: Any) -> str | None:
+    """Footage identity for cut readability: file stem, so a clip and its first-frame still match."""
+    path = scene.clip_path or scene.still_path
+    return Path(path).stem.lower() if path else None
 
 
 class ProvidedAsset(BaseModel):
@@ -183,6 +190,9 @@ class BriefScene(BaseModel):
     lyric: str | None = None  # lyric sung during this scene (storyboard + review only; captions come from lyrics.json)
     # Source in-point into clip_path: reuse one generated clip for several shots at different in-points.
     clip_in_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # music_video: wide (full frame) or punch_in (~1.25x crop). Unset: adjacent shots from the
+    # same source alternate automatically so the cut reads.
+    framing: Literal["wide", "punch_in"] | None = None
     regenerate: bool = False  # when true, clears locks on produce and archives the previous version to parallax/assets/versions/
     # Presentation-only fields used by an imported finished-cut storyboard.  They
     # deliberately do not participate in planning or production.
@@ -485,6 +495,23 @@ class Brief(BaseModel):
             "scenes": scenes_out,
         }
 
+    def music_video_framings(self) -> list[str]:
+        """Resolved framing per scene: explicit `framing`, else alternate wide/punch_in whenever a
+        scene shows the same source as the previous one (Scene_07.mp4 and Scene_07.jpg are one source)."""
+        out: list[str] = []
+        prev_key = None
+        for s in self.script.scenes:
+            key = source_key(s)
+            if s.framing:
+                framing = s.framing
+            elif key is not None and key == prev_key and out:
+                framing = "wide" if out[-1] == "punch_in" else "punch_in"
+            else:
+                framing = "wide"
+            out.append(framing)
+            prev_key = key
+        return out
+
     def _music_video_plan_skeleton(self, *, stills_only: bool = False) -> dict:
         """music_video: the song plays untouched at 1.0x and scenes cut on the song clock.
 
@@ -492,10 +519,11 @@ class Brief(BaseModel):
         becomes the clip trim in-point. Assembly never loops a short clip in this format.
         """
         scenes_out = []
-        for s in self.script.scenes:
+        for s, framing in zip(self.script.scenes, self.music_video_framings()):
             item: dict[str, Any] = {
                 "index": s.index, "shot_type": s.shot_type,
                 **({"scene_type": s.scene_type} if s.scene_type else {}),
+                **({"punch_in": PUNCH_IN_ZOOM} if framing == "punch_in" else {}),
                 "vo_text": "", "prompt": s.prompt or (s.lyric or ""),
                 "duration_s": round(float(s.end_s) - float(s.start_s), 3),  # type: ignore[arg-type]
                 **({"animate": True, "motion_prompt": s.motion_prompt or s.prompt} if s.animate else {}),

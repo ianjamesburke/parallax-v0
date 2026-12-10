@@ -645,7 +645,8 @@ def ken_burns_assemble(
                     trim_cmd += ["-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-an", trimmed_path]
                     run_ffmpeg(trim_cmd, check=True)
                     pre_animated = trimmed_path
-                vf = _zoom_filter(zoom_dir, zoom_amount, dur, w, h)
+                punch = float(scene.get("punch_in") or 1.0)
+                vf = _punch_filter(punch, w, h) if punch > 1.0 else _zoom_filter(zoom_dir, zoom_amount, dur, w, h)
                 probe = run_ffmpeg(
                     ["ffprobe", "-v", "error", "-show_entries", "format=duration",
                      "-of", "default=noprint_wrappers=1:nokey=1", pre_animated],
@@ -695,7 +696,8 @@ def ken_burns_assemble(
                     log.warning("Scene %d: still not found at %r, skipping", i, still)
                     continue
                 _make_kb_clip(still, dur, clip_out, resolution=resolution, scene_index=i,
-                              zoom_direction=zoom_dir, zoom_amount=zoom_amount)
+                              zoom_direction=zoom_dir, zoom_amount=zoom_amount,
+                              base_zoom=float(scene.get("punch_in") or 1.0))
 
             if debug_level > 0:
                 dbg_out = str(Path(tmp_dir) / f"dbg_{i:04d}.mp4")
@@ -831,6 +833,14 @@ def _zoom_filter(
     )
 
 
+def _punch_filter(zoom: float, w: str, h: str, fps: int = 30) -> str:
+    """Static punch-in: fill the frame, scale up by `zoom`, crop slightly above center (faces)."""
+    wi, hi = int(w), int(h)
+    return (f"scale={wi}:{hi}:force_original_aspect_ratio=increase:flags=lanczos,crop={wi}:{hi},"
+            f"scale={round(wi * zoom / 2) * 2}:{round(hi * zoom / 2) * 2}:flags=lanczos,"
+            f"crop={wi}:{hi}:(iw-{wi})/2:(ih-{hi})*0.35,fps={fps}")
+
+
 def _make_kb_clip(
     image_path: str,
     duration: float,
@@ -839,8 +849,11 @@ def _make_kb_clip(
     scene_index: int = 0,
     zoom_direction: str | None = None,
     zoom_amount: float | None = None,
+    base_zoom: float = 1.0,
 ) -> None:
-    """Pillow-based Ken Burns with float-precision crop (no zoompan jitter)."""
+    """Pillow-based Ken Burns with float-precision crop (no zoompan jitter).
+
+    base_zoom > 1 starts from a punched-in framing (the push-in still runs on top)."""
     from PIL import Image  # type: ignore[import]
 
     out_w, out_h = parse_resolution(resolution)
@@ -879,6 +892,7 @@ def _make_kb_clip(
         start_zoom, end_zoom = 1.0, end_z
     else:
         start_zoom, end_zoom, pan_x, pan_y = motions[scene_index % len(motions)]
+    start_zoom, end_zoom = start_zoom * base_zoom, end_zoom * base_zoom
 
     src_w, src_h = round(out_w * 1.5), round(out_h * 1.5)
     img = Image.open(image_path).convert("RGB")

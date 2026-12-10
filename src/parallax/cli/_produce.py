@@ -65,7 +65,7 @@ def _plan_cmd(
     brief: Optional[str] = typer.Option(None, "--brief", help="Path to brief.yaml (default: <folder>/brief.yaml)."),
     out: Optional[str] = typer.Option(None, "--out", "--output", help="Override plan.yaml output path."),
     model: str = typer.Option("mid", "--model", help="Image model alias for the plan (default: mid)."),
-    caption_style: Optional[str] = typer.Option(None, "--caption-style", help="Caption preset name written into the plan (default: anton; karaoke lyric captions for music_video)."),
+    caption_style: Optional[str] = typer.Option(None, "--caption-style", help="Caption preset name written into the plan (default: anton; lyric captions for music_video)."),
     no_captions: bool = typer.Option(False, "--no-captions", help="Write captions: skip into the plan (no burned captions)."),
     resolution: Optional[str] = typer.Option(None, "--resolution", help="Set output resolution in the generated plan, e.g. 480x854."),
     stills_only: bool = typer.Option(False, "--stills-only", help="Generate stills only (writes stills_only: true into plan); skips voiceover, animation, and assembly."),

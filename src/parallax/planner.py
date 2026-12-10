@@ -270,7 +270,7 @@ def plan_from_brief(
     voice_model, voice = resolve_voice_defaults(voice_model, plan.get("voice"))
     plan["voice_model"] = voice_model
     plan["voice"] = voice
-    plan["caption_style"] = caption_style or ("karaoke" if music_video else "anton")
+    plan["caption_style"] = caption_style or ("lyric" if music_video else "anton")
     if captions is False:
         plan["captions"] = "skip"
     resolved_brief = brief_path.expanduser().resolve()
