@@ -42,6 +42,7 @@ MUSIC_VIDEO = {
         "Run `parallax check --folder P --stage media` and fix every error (clip_short, song_coverage, too_few_scenes, pacing_too_slow, missing_media).",
         "Run `parallax plan --folder P`, then `parallax produce --folder P --plan P/parallax/scratch/plan.yaml --aspect 9:16`. With supplied media the estimate is $0.00. `parallax plan --no-captions` or brief captions: false turns lyric captions off.",
         "Watch the MP4: cuts on lyric lines, captions in sync, duration equals the song.",
+        "Editor handoff: produce also writes P/parallax/output/vN/editor/ (timeline.xml, timeline.fcpxml, captions/captions.srt, assets/, README.txt). The song is the main audio track: assets/song.<ext>, clip named \"Song\". Skip with --no-editor-export.",
     ],
     "scene_fields": {"start_s/end_s": "Song-clock seconds from `parallax segment`; contiguous from 0 to the song end.", "lyric": "Sung text for review; captions come from lyrics.json.",
                      "clip_path + clip_in_s": "Source clip and in-point (seconds) for this shot.", "still_path": "Still with a slow push-in.", "framing": "wide | punch_in (1.25x crop). Unset: adjacent shots from the same source alternate automatically so the cut reads; check warns invisible_cut otherwise.", "vo_text": "Not used: music videos have no narration."},
@@ -130,14 +131,14 @@ TOPICS: dict[str, dict] = {
             "folder": "--folder is the project root. Pass an absolute path; paths inside plan.yaml are relative to it.",
             "plan_from_brief": "<folder>/parallax/scratch/plan.yaml (override with `plan --out`). When assets are missing, `plan` writes <folder>/parallax/scratch/questions.yaml instead and exits 1.",
             "generated_assets": "<folder>/parallax/assets/scene_NN_still.png and scene_NN_animated.mp4 (reused by later runs; regenerated takes archive the prior version into <folder>/parallax/assets/versions/scene_NN_still_vK.png).",
-            "run_output": "<folder>/parallax/output/vN/ (N increments each run): <project>-vN-<hash>.mp4, plan.yaml (snapshot of the plan that ran; do not edit), manifest.yaml, cost.json, run.log, audio/.",
+            "run_output": "<folder>/parallax/output/vN/ (N increments each run): <project>-vN-<hash>.mp4, plan.yaml (snapshot of the plan that ran; do not edit), manifest.yaml, cost.json, run.log, audio/, editor/ (editor XML package, see `parallax guide export`).",
         },
         "flow": [
             {"step": "validate", "command": "parallax validate --folder F --brief B", "spends": False, "use": "Catches brief and plan errors before any spend; prints JSON with `errors` and `warnings`."},
             {"step": "plan", "command": "parallax plan --folder F --brief B", "spends": False, "use": "Writes plan.yaml. Inspect and edit it before producing (model picks, locks, caption settings)."},
             {"step": "dry_run", "command": "PARALLAX_TEST_MODE=1 parallax produce --folder F --plan P", "spends": False, "use": "Full pipeline on stub assets with no network; spends nothing."},
             {"step": "produce", "command": "parallax produce --folder F --plan P", "spends": True, "use": "Real run. Prints a pre-flight cost estimate first, then proceeds. Re-running regenerates only unlocked scenes."},
-            {"step": "export", "command": "parallax export editor --folder F", "spends": False, "use": "Export a portable editor handoff folder (Premiere Pro / DaVinci Resolve xmeml v4, FCPXML 1.10, assets, captions.srt, README.txt)."},
+            {"step": "export", "command": "parallax export editor --folder F", "spends": False, "use": "Automatic: every produce run already writes the editor package to parallax/output/vN/editor/. Run this only to re-export (other --out, --music, --logo, an older --version); it writes <folder>/editor-handoff/ by default."},
         ],
         "one_shot": "`parallax produce --folder F --brief B` plans from the brief then produces in one command. Use the two-step form when the plan needs inspection or edits first.",
         "produce_flags": {
@@ -146,6 +147,8 @@ TOPICS: dict[str, dict] = {
             "--resolution WxH": "Writes `resolution` into the plan being run (also on `plan`).",
             "--stills-only": "Generate stills only (writes `stills_only: true` into the plan; also on `plan`); skips voiceover, animation, and assembly.",
             "--debug 1|2|3": "Burn a debug overlay on every scene (1 index, 2 +prompt, 3 +script and motion).",
+            "--no-editor-export": "Skip the editor XML package produce writes to parallax/output/vN/editor/ by default (plan key `editor_export: false` does the same). If the export fails the MP4 is kept, a WARNING goes to stderr and produce still exits 0.",
+            "--json": "Print the result as JSON on stdout (progress goes to stderr): status, run_id, output_dir, final_video, cost_usd, editor_export ({path, files, ...}; {path: null, error} if the export failed; null when skipped).",
         },
         "plan_settings": "Model, caption, headline, and transition settings live in plan.yaml, not brief.yaml. `parallax schema plan` lists every field with its default; unknown or renamed fields are rejected at load.",
         "prerequisites": {
@@ -343,12 +346,12 @@ TOPICS: dict[str, dict] = {
         "next": "export",
     },
     "export": {
-        "summary": "Build a self-contained editor handoff package (Premiere Pro / DaVinci Resolve / Final Cut Pro) from a produce run's manifest.yaml.",
+        "summary": "Build a self-contained editor handoff package (Premiere Pro / DaVinci Resolve / Final Cut Pro) from a produce run's manifest.yaml. `parallax produce` does this automatically after every render, into parallax/output/vN/editor/ (opt out with --no-editor-export); `export editor` re-exports by hand, by default into <folder>/editor-handoff/.",
         "command": "parallax export editor --folder <project> [--version N] [--manifest PATH] [--out DIR] [--music FILE] [--music-db -18] [--logo FILE] [--brand brand.yaml] [--fps 30] [--fcpxml/--no-fcpxml] [--render-stills/--stills-as-is] [--json]",
         "outputs": {
             "timeline.xml": "FCP7-style XML (xmeml v4) for Premiere Pro, DaVinci Resolve, and Final Cut Pro 7.",
             "timeline.fcpxml": "FCPXML 1.10 for Final Cut Pro X and DaVinci Resolve (omit with --no-fcpxml).",
-            "assets/": "Portable copies of voiceover, scene clips/stills (Ken Burns MP4s when --render-stills), optional music, and optional brand logo.",
+            "assets/": "Portable copies of the main audio (voiceover.<ext>; for music_video runs song.<ext>, labelled \"Song\" on track A1), scene clips/stills (Ken Burns MP4s when --render-stills), optional music, and optional brand logo.",
             "captions/captions.srt": "Word-aligned SubRip subtitle track built via the caption chunker.",
             "reference/": "Optional copy of the finished MP4 from the output directory.",
             "README.txt": "Import steps for Premiere Pro, DaVinci Resolve, Final Cut Pro, and CapCut.",

@@ -1482,6 +1482,7 @@ def stage_manifest(plan: dict[str, Any], settings: Settings, state: PipelineStat
     write_manifest(
         manifest_json=json.dumps({
             "version": state.version,
+            **({"format": plan["format"]} if plan.get("format") else {}),
             "image_model": settings.image_model,
             "video_model": settings.video_model,
             "voice": settings.voice,

@@ -2,6 +2,18 @@
 
 Newest releases appear first.
 
+## [0.8.1] — 2026-12-10
+
+### Added
+- feat: `parallax produce` writes the editor XML package by default, after every successful render, into the run's own folder `parallax/output/vN/editor/` (timeline.xml xmeml v4, timeline.fcpxml, captions/captions.srt, assets/, README.txt, handoff.json, reference/). Same code as `parallax export editor` (`export_editor_package`) pinned to that run's manifest. The path is printed at the end of the run. `--no-editor-export` (or plan key `editor_export: false`) skips it. `--stills-only` and `--scene N` runs write no package. `parallax export editor` and its `<folder>/editor-handoff/` default are unchanged.
+- feat: `parallax produce --json` prints the run result as JSON on stdout (progress moves to stderr), with `editor_export: {path, files, assets, sequence_duration_frames, fps, warnings}`, `{path: null, error}` when the export failed, or `null` when skipped.
+- feat: `parallax cut` already exported by default; `--no-editor-export` is now accepted there too as an alias for `--no-export-editor`.
+
+### Changed
+- An editor export failure never costs the render: the MP4 stays, produce prints a loud WARNING to stderr (and `editor_export.error` in `--json`) and exits 0. Produce exits non-zero only when the render itself failed. Rationale: the MP4 is the paid deliverable and the package can be rebuilt at no cost with `parallax export editor --manifest <run>/manifest.yaml`.
+- music_video packages put the song on audio track A1 as `assets/song.<ext>` (source extension kept), with the xmeml clipitem and FCPXML asset/clip named "Song" (FCPXML audioRole music). Detected from manifest `format` (now written by produce) or, for older runs, the run's plan.yaml. voiceover_ad naming (`assets/voiceover.<ext>`) is unchanged.
+- The editor export now accepts `parallax/output/vN/editor` as an output dir; every other path inside `parallax/` is still refused.
+
 ## [0.8.0] — 2026-12-09
 
 ### Added

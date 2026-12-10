@@ -284,6 +284,8 @@ class Plan(BaseModel):
 
     # Pipeline behavior
     stills_only: bool = False
+    # produce writes an editor XML package to <run>/editor/ after the render; false skips it.
+    editor_export: bool = True
     trim_pauses: bool | float = True  # Safely cap long inter-word gaps with bilateral lead-in and crossfade. True caps at 0.75s; a float >=0.4 sets the cap; False preserves provider audio. Does NOT touch scene boundaries.
     voice_postprocess: VoicePostprocess | None = None
     titles: list[dict[str, Any]] | None = None

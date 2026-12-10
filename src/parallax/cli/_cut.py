@@ -302,7 +302,8 @@ def cut_cmd(
     export_editor: bool = typer.Option(
         True,
         "--export-editor/--no-export-editor",
-        help="Export Premiere/Resolve/FCP package (`timeline.xml`, `timeline.fcpxml`, `captions.srt`) from the same manifest into `<project>/assets/` (default: on).",
+        "--editor-export/--no-editor-export",
+        help="Export Premiere/Resolve/FCP package (`timeline.xml`, `timeline.fcpxml`, `captions.srt`) from the same manifest into `<project>/assets/` (default: on; `--no-editor-export` is the same opt-out as on produce).",
     ),
     from_manifest: Optional[str] = typer.Option(
         None,

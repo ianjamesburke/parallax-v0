@@ -37,8 +37,10 @@ def _produce_cmd(
     debug: int = typer.Option(0, "--debug", help="Burn debug overlay on every scene: 1=scene index, 2=+prompt, 3=+script and motion. Default: 0 (off)."),
     resolution: Optional[str] = typer.Option(None, "--resolution", help="Override output resolution, e.g. 480x854 or 1080x1920."),
     stills_only: bool = typer.Option(False, "--stills-only", help="Generate stills only (writes stills_only: true into plan); skips voiceover, animation, and assembly."),
+    no_editor_export: bool = typer.Option(False, "--no-editor-export", help="Skip the editor XML package (timeline.xml, timeline.fcpxml, captions.srt, assets/) that produce writes to parallax/output/vN/editor/ by default."),
+    as_json: bool = typer.Option(False, "--json", help="Print the run result as JSON on stdout (progress goes to stderr), including editor_export {path, files} or null when skipped."),
 ) -> int:
-    """Generate stills, narration, and video from a plan or brief. For supplied footage, use brief → assets import → check → plan → produce (see `parallax guide footage_job`). Spends money; prints the estimated cost first; refuses while reference gates are open."""
+    """Generate stills, narration, and video from a plan or brief. Also writes an editor XML package (Premiere/Resolve/FCP) to parallax/output/vN/editor/ unless --no-editor-export. For supplied footage, use brief → assets import → check → plan → produce (see `parallax guide footage_job`). Spends money; prints the estimated cost first; refuses while reference gates are open."""
     if plan is None and brief is None:
         typer.echo("Error: one of --plan or --brief is required", err=True)
         return 2
@@ -57,7 +59,16 @@ def _produce_cmd(
     except ValueError as e:
         typer.echo(f"Error: {e}", err=True)
         return 2
-    return _run_produce(folder, plan, brief, aspect, scene, hq, debug, resolution, stills_only=stills_only)
+    if as_json:
+        import contextlib
+        with contextlib.redirect_stdout(sys.stderr):
+            code, payload = _run_produce_result(folder, plan, brief, aspect, scene, hq, debug, resolution,
+                                                stills_only=stills_only, editor_export=not no_editor_export)
+        import json
+        print(json.dumps(payload, indent=2), flush=True)
+        return code
+    return _run_produce(folder, plan, brief, aspect, scene, hq, debug, resolution, stills_only=stills_only,
+                        editor_export=not no_editor_export)
 
 
 def _plan_cmd(
@@ -249,7 +260,43 @@ def _run_produce(
     resolution: Optional[str] = None,
     *,
     stills_only: bool = False,
+    editor_export: bool = True,
 ) -> int:
+    return _run_produce_result(folder, plan, brief, aspect, scene, hq, debug, resolution,
+                               stills_only=stills_only, editor_export=editor_export)[0]
+
+
+def _print_editor_export(ee: Optional[dict]) -> None:
+    """End-of-run report for the per-run editor package. A failed export is loud but not fatal."""
+    if ee is None:
+        return
+    if ee.get("error"):
+        print(
+            f"\n!! WARNING: editor XML export FAILED — the MP4 above is fine and kept.\n"
+            f"!! {ee['error']}\n"
+            f"!! Retry with: parallax export editor --folder <project> --manifest <run>/manifest.yaml\n",
+            file=sys.stderr, flush=True,
+        )
+        return
+    print(f"✓ editor package → {ee['path']}", flush=True)
+    for w in ee.get("warnings") or []:
+        print(f"  [editor warning] {w}", flush=True)
+
+
+def _run_produce_result(
+    folder: str,
+    plan: Optional[str],
+    brief: Optional[str],
+    aspect: str,
+    scene: Optional[int],
+    hq: bool,
+    debug: int,
+    resolution: Optional[str] = None,
+    *,
+    stills_only: bool = False,
+    editor_export: bool = True,
+) -> tuple[int, dict]:
+    """Run produce; return (exit code, JSON-able result payload)."""
     from pathlib import Path
     from ..produce import run_plan, test_scene
 
@@ -259,14 +306,14 @@ def _run_produce(
         brief_path = Path(brief).expanduser()
         if not brief_path.is_file():
             print(f"Error: brief not found: {brief_path}", file=sys.stderr)
-            return 1
+            return 1, {"status": "error", "error": f"brief not found: {brief_path}", "editor_export": None}
         if (code := _refuse_open_gates(brief_path, folder)) is not None:
-            return code
+            return code, {"status": "error", "error": "open reference gates (see stderr)", "editor_export": None}
         try:
             result = plan_from_brief(brief_path, folder=folder, stills_only=stills_only)
         except Exception as e:
             print(f"Error: failed to plan from brief: {e}", file=sys.stderr)
-            return 1
+            return 1, {"status": "error", "error": f"failed to plan from brief: {e}", "editor_export": None}
         if not result.ok:
             print(
                 f"✗ {len(result.missing_assets)} required asset(s) missing — "
@@ -275,13 +322,14 @@ def _run_produce(
             )
             for p in result.missing_assets:
                 print(f"  - {p}", file=sys.stderr)
-            return 1
+            return 1, {"status": "error", "error": "required assets missing",
+                       "missing_assets": [str(p) for p in result.missing_assets], "editor_export": None}
         plan_path = str(result.plan_path)
     else:
         assert plan is not None  # validated: brief/plan mutex, at least one is required
         plan_path = plan
         if (code := _refuse_plan_open_gates(plan_path, folder)) is not None:
-            return code
+            return code, {"status": "error", "error": "open reference gates (see stderr)", "editor_export": None}
         if stills_only:
             _inject_stills_only(plan_path)
 
@@ -289,18 +337,20 @@ def _run_produce(
         _inject_resolution(plan_path, resolution)
 
     if scene is not None:
-        return test_scene(
+        code = test_scene(
             folder=folder,
             plan_path=plan_path,
             scene_index=scene,
             aspect=aspect,
         )
+        return code, {"status": "ok" if code == 0 else "error", "scene": scene, "editor_export": None}
     try:
         result = run_plan(
             folder=folder, plan_path=plan_path,
             aspect=aspect,
             hq=hq,
             debug_level=debug,
+            editor_export=editor_export,
         )
     except Exception as e:
         message = str(e) or "no message"
@@ -315,15 +365,29 @@ def _run_produce(
         if run_id:
             print(f"See: parallax log {run_id}", file=sys.stderr)
         print(f"\nError: {type(e).__name__}: {message}\n", file=sys.stderr)
-        return 1
+        return 1, {"status": "error", "error": f"{type(e).__name__}: {message}", "run_id": run_id, "editor_export": None}
+    def _field(name: str):
+        return getattr(result, name, None)
+
+    payload = {
+        "status": result.status,
+        "run_id": _field("run_id"),
+        "output_dir": str(_field("output_dir")) if _field("output_dir") else None,
+        "final_video": str(_field("final_video")) if _field("final_video") else None,
+        "stills_dir": str(_field("stills_dir")) if _field("stills_dir") else None,
+        "cost_usd": _field("cost_usd"),
+        "error": _field("error"),
+        "editor_export": _field("editor_export"),
+    }
     if result.status != "ok":
         print(f"\nError: {result.error}\n", file=sys.stderr)
-        return 1
+        return 1, payload
     if result.stills_dir:
         print(f"\n✓ stills → {result.stills_dir}", flush=True)
     else:
         print(f"\n✓ {result.final_video}", flush=True)
-    return 0
+    _print_editor_export(payload["editor_export"])
+    return 0, payload
 
 
 def _run_plan_command(
