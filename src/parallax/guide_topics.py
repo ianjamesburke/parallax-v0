@@ -21,7 +21,36 @@ AGENT_DEFAULTS = {
     "delivery": "After watching the final MP4, use your own Google Drive connection to mirror the whole local Parallax project folder as-is, without restructuring it. Use the requester's named folder, or a new folder named after the concept. Reply with the folder link and the final MP4 link. This final delivery does not upload review materials before approval.",
 }
 
+FORMAT_STEP = {
+    "rule": "Resolve the format before anything else; do not author scenes, stills or clips until brief.yaml sets `format:`. `parallax check --folder P` prints the resolved format and why.",
+    "formats": {
+        "voiceover_ad": {"what": "Narrated ad: a script/voiceover drives the scenes; cuts land on spoken words.", "next": "parallax guide front_half (new concept) or parallax guide footage_job (supplied clips + voiceover)"},
+        "music_video": {"what": "A supplied song (sung lyrics or instrumental) drives the cut: ~2.5s shots on the song clock, song untouched at 1.0x, lyric captions.", "next": "parallax guide music_video"},
+    },
+    "inference": "No `format:` in brief.yaml → music_video when a song is supplied (song.*/music.* in the folder, brief song_path, or an audio_path) and nothing needs narration (no script.txt, no scene vo_text); otherwise voiceover_ad. \"Here is the song, make the video\" is music_video. Write the format into brief.yaml explicitly.",
+}
+
+MUSIC_VIDEO = {
+    "summary": "Cut a music video on the song: lyric-timed scenes of ~2.5s (1.2-4.5s, about 17-21 cuts/min), song untouched at 1.0x, karaoke lyric captions. Zero provider cost when footage and stills are supplied.",
+    "steps": [
+        "Set format: music_video. Put the song at P/song.mp3, the correct lyrics (one sung line per line) at P/lyrics.txt if you have them, and character sheets under P/references/characters/.",
+        "Run `parallax lyrics --folder P`. It times every sung word locally (no paid API) and writes P/parallax/lyrics.json. Proofread the printed lines: whisper mishears brand names and numbers. Without lyrics.txt, write the corrected text to lyrics.txt and re-run; timings are kept.",
+        "Run `parallax segment --folder P` (default --target 2.5). It writes time-based scenes (scene_id, start_s, end_s, lyric) into brief.yaml and prints the suggested scene count (song seconds / 2.5). Edit timings only by moving a shared boundary: scenes must tile the song with no gaps.",
+        "Storyboard: fill each scene's prompt with ONE concrete visual for its lyric phrase (see storyboard_prompt). Instrumental scenes (no lyric) carry mood, setting or reaction shots.",
+        "Stills: make or import one still per new visual and set still_path (stills get a slow 6% push-in). Review with `parallax storyboard --folder P --text-only --pdf`.",
+        "Animate: generate 8s clips from the approved stills (your tool or Parallax, paid). Reuse each 8s clip for 2-3 scenes at different in-points with clip_path + clip_in_s (e.g. 0, 2.7, 5.3). Footage is never looped or ping-ponged: clip_in_s + scene length must fit in the clip. Avoid the same clip on consecutive scenes.",
+        "Run `parallax check --folder P --stage media` and fix every error (clip_short, song_coverage, too_few_scenes, pacing_too_slow, missing_media).",
+        "Run `parallax plan --folder P`, then `parallax produce --folder P --plan P/parallax/scratch/plan.yaml --aspect 9:16`. With supplied media the estimate is $0.00. `parallax plan --no-captions` or brief captions: false turns lyric captions off.",
+        "Watch the MP4: cuts on lyric lines, captions in sync, duration equals the song.",
+    ],
+    "scene_fields": {"start_s/end_s": "Song-clock seconds from `parallax segment`; contiguous from 0 to the song end.", "lyric": "Sung text for review; captions come from lyrics.json.",
+                     "clip_path + clip_in_s": "Source clip and in-point (seconds) for this shot.", "still_path": "Still with a slow push-in.", "vo_text": "Not used: music videos have no narration."},
+    "storyboard_prompt": "For each scene write one frozen, concrete, literal-to-lyric image: who (recurring characters exactly as in the character sheets), where, doing what, shot size and angle. Keep story continuity across scenes. Vary shot size or angle on every cut (wide → close-up → over-the-shoulder → insert). Montage is fine. No ad structure: no hook/proof/CTA beats, no on-screen marketing copy beyond what the lyric says.",
+    "pacing": "Target 2.5s shots; check warns over 4.5s and errors when the average exceeds 4s or there are fewer than 0.6 x the suggested scenes. A 192s song wants about 77 scenes.",
+}
+
 TOPICS: dict[str, dict] = {
+    "music_video": MUSIC_VIDEO,
     "footage_job": {
         "agent_defaults": AGENT_DEFAULTS,
         "summary": "Produce supplied Scene_NN clips, a script and recorded voiceover at zero provider cost.",

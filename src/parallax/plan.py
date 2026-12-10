@@ -210,6 +210,9 @@ class Plan(BaseModel):
     """Top-level plan.yaml schema."""
     model_config = ConfigDict(extra="forbid")
 
+    # voiceover_ad (None) or music_video: a supplied song drives scene timing, played at 1.0x.
+    format: Literal["voiceover_ad", "music_video"] | None = None
+
     # Aspect / resolution
     aspect: Literal["9:16", "16:9", "1:1", "4:3", "3:4"] = "9:16"
     resolution: str | None = None

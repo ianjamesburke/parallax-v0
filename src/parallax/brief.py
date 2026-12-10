@@ -177,6 +177,12 @@ class BriefScene(BaseModel):
     motion_style: str | None = None  # HTML/SVG + GSAP motion style preset name (for motion_graphic scenes)
     html_path: str | None = None  # generated or authored HTML motion scene path
     on_screen_text: str | None = None  # storyboard copy; not automatically burned into video
+    # music_video only: time-based scenes cut on the song clock, not on narration.
+    start_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    end_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    lyric: str | None = None  # lyric sung during this scene (storyboard + review only; captions come from lyrics.json)
+    # Source in-point into clip_path: reuse one generated clip for several shots at different in-points.
+    clip_in_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     regenerate: bool = False  # when true, clears locks on produce and archives the previous version to parallax/assets/versions/
     # Presentation-only fields used by an imported finished-cut storyboard.  They
     # deliberately do not participate in planning or production.
@@ -254,6 +260,11 @@ class Brief(BaseModel):
     }]})
 
     goal: str
+    # voiceover_ad: narration drives scenes (default when absent and no song is supplied).
+    # music_video: a supplied song drives time-based scenes; inferred when song_path is set.
+    format: Literal["voiceover_ad", "music_video"] | None = None
+    song_path: str | None = None  # music_video: the song, played untouched at 1.0x
+    captions: bool | None = None  # music_video: lyric captions default on; false turns them off
     visual_style: str | None = None
     concept_name: str | None = None
     name: str | None = None
@@ -284,6 +295,53 @@ class Brief(BaseModel):
     assets: Assets = Field(default_factory=Assets)
     reference_decisions: list[ReferenceDecision] = Field(default_factory=list)
     script: Script
+
+    # ---------------------------------------------------------------- Format
+
+    @property
+    def resolved_format(self) -> str:
+        """Explicit `format`, else music_video when a song is supplied, else voiceover_ad."""
+        return self.format or ("music_video" if self.song_path else "voiceover_ad")
+
+    @property
+    def song(self) -> str | None:
+        return self.song_path or (self.audio_path if self.resolved_format == "music_video" else None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _music_video_defaults(cls, data: Any) -> Any:
+        # music_video scenes carry lyric + timing, not narration: vo_text and prompt default to "".
+        if isinstance(data, dict) and (data.get("format") or ("music_video" if data.get("song_path") else None)) == "music_video":
+            script = data.get("script")
+            if isinstance(script, dict) and isinstance(script.get("scenes"), list):
+                script = dict(script)
+                script["scenes"] = [{"vo_text": "", "prompt": "", **s} if isinstance(s, dict) else s for s in script["scenes"]]
+                data = {**data, "script": script}
+        return data
+
+    @model_validator(mode="after")
+    def _format_rules(self):
+        scenes = self.script.scenes
+        if self.resolved_format != "music_video":
+            timed = [s.scene_id for s in scenes if s.start_s is not None or s.end_s is not None]
+            if timed:
+                raise ValueError(f"start_s/end_s are music_video scene fields ({', '.join(timed[:3])}); set format: music_video or remove them")
+            return self
+        if not self.song:
+            raise ValueError("format: music_video needs song_path (the song file, relative to the project folder)")
+        spoken = [s.scene_id for s in scenes if s.vo_text.strip()]
+        if spoken:
+            raise ValueError(f"music_video scenes use lyric, not vo_text ({', '.join(spoken[:3])}); nothing is synthesized. Move the text to lyric.")
+        previous_end = 0.0
+        for s in scenes:
+            if s.start_s is None or s.end_s is None:
+                raise ValueError(f"{s.scene_id}: music_video scenes need start_s and end_s (run `parallax segment`)")
+            if s.end_s <= s.start_s:
+                raise ValueError(f"{s.scene_id}: end_s {s.end_s} must be after start_s {s.start_s}")
+            if abs(s.start_s - previous_end) > 0.011:
+                raise ValueError(f"{s.scene_id}: start_s {s.start_s} must equal the previous scene's end_s {previous_end} (scenes tile the song with no gaps or overlaps)")
+            previous_end = s.end_s
+        return self
 
     # ---------------------------------------------------------------- I/O
 
@@ -345,7 +403,7 @@ class Brief(BaseModel):
         """
         root = Path(folder).expanduser().resolve()
         missing: list[str] = []
-        for asset_path in (self.audio_path, self.words_path):
+        for asset_path in (self.audio_path, self.words_path, self.song_path):
             if asset_path:
                 ap = Path(asset_path).expanduser()
                 full = ap if ap.is_absolute() else root / ap
@@ -386,6 +444,8 @@ class Brief(BaseModel):
                         f"scene {scene.index}: motion_graphic needs a locally rendered clip_path before planning. "
                         "Review the storyboard, render the graphic, then add its clip_path; AI generation is not supported for this scene type."
                     )
+        if self.resolved_format == "music_video":
+            return self._music_video_plan_skeleton(stills_only=stills_only)
         # Briefs have no measured timing yet.  Estimate using the configured words/s and voice speed, which
         # is deliberately conservative: every beat beginning in this window is
         # animated unless the author explicitly wrote animate: false.
@@ -404,6 +464,7 @@ class Brief(BaseModel):
                 **({"aspect": s.aspect} if s.aspect else {}), **({"reference_images": s.image_refs} if s.image_refs else {}),
                 **({"reference": True} if self.character_reference and s.shot_type == "character" else {}),
                 **({"still_path": s.still_path} if s.still_path else {}), **({"clip_path": s.clip_path} if s.clip_path else {}),
+                **({"clip_trim_start_s": s.clip_in_s} if s.clip_in_s else {}),
                 **({"motion_style": s.motion_style} if s.motion_style else {}),
                 **({"html_path": s.html_path} if s.html_path else {}),
                 **({"regenerate": True} if s.regenerate else {}),
@@ -421,5 +482,44 @@ class Brief(BaseModel):
             **({"headline": self.headline} if self.headline else {}),
             **({"pronunciations": self.pronunciations} if self.pronunciations else {}),
             "animate_opening_s": self.animate_opening_s,
+            "scenes": scenes_out,
+        }
+
+    def _music_video_plan_skeleton(self, *, stills_only: bool = False) -> dict:
+        """music_video: the song plays untouched at 1.0x and scenes cut on the song clock.
+
+        No auto-animation (that would spend); stills get a slow 6% push-in; clip_in_s
+        becomes the clip trim in-point. Assembly never loops a short clip in this format.
+        """
+        scenes_out = []
+        for s in self.script.scenes:
+            item: dict[str, Any] = {
+                "index": s.index, "shot_type": s.shot_type,
+                **({"scene_type": s.scene_type} if s.scene_type else {}),
+                "vo_text": "", "prompt": s.prompt or (s.lyric or ""),
+                "duration_s": round(float(s.end_s) - float(s.start_s), 3),  # type: ignore[arg-type]
+                **({"animate": True, "motion_prompt": s.motion_prompt or s.prompt} if s.animate else {}),
+                **({"aspect": s.aspect} if s.aspect else {}), **({"reference_images": s.image_refs} if s.image_refs else {}),
+                **({"still_path": s.still_path} if s.still_path else {}), **({"clip_path": s.clip_path} if s.clip_path else {}),
+                **({"clip_trim_start_s": s.clip_in_s} if s.clip_in_s else {}),
+                **({"motion_style": s.motion_style} if s.motion_style else {}),
+                **({"html_path": s.html_path} if s.html_path else {}),
+                **({"regenerate": True} if s.regenerate else {}),
+            }
+            if not s.clip_path and s.resolved_scene_type == "still" and not s.animate:
+                item.update(zoom_direction="in", zoom_amount=1.06)
+            scenes_out.append(item)
+        return {
+            "format": "music_video",
+            "aspect": self.aspect,
+            "voice": self.voice,
+            "voice_speed": 1.0,
+            "audio_path": self.song,
+            "audio_supplied": True,
+            **({"words_path": self.words_path} if self.words_path else {}),
+            **({"stills_only": True} if stills_only else {}),
+            **({"headline": self.headline} if self.headline else {}),
+            **({"captions": "skip"} if self.captions is False else {}),
+            "animate_opening_s": 0.0,
             "scenes": scenes_out,
         }

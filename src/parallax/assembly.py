@@ -653,7 +653,19 @@ def ken_burns_assemble(
                 )
                 clip_dur = float(probe.stdout.strip() or "0")
                 src = pre_animated
-                if 0 < clip_dur < dur:
+                loop_args = ["-stream_loop", "-1"]
+                if scene.get("no_loop") and 0 < clip_dur < dur - 1.0 / _ASSEMBLY_FPS:
+                    # music_video never loops or ping-pongs footage. Last resort: hold the
+                    # final frame (parallax check reports this as an error beforehand).
+                    log.warning("Scene %s: clip has %.2fs after its in-point but the scene is %.2fs; holding the last frame",
+                                scene.get("index", i), clip_dur, dur)
+                    print(f"  [WARNING] scene {scene.get('index', i)}: clip too short ({clip_dur:.2f}s < {dur:.2f}s); holding last frame", flush=True)
+                    vf = f"{vf},tpad=stop_mode=clone:stop_duration={dur:.3f}"
+                    loop_args = []
+                elif scene.get("no_loop"):
+                    loop_args = []
+                    vf = f"{vf},tpad=stop_mode=clone:stop_duration=0.1"
+                elif 0 < clip_dur < dur:
                     # Clip is shorter than scene — build ping-pong (fwd+rev) so the
                     # loop seam is a smooth reverse rather than a jump cut.
                     pp_path = str(Path(tmp_dir) / f"pingpong_{i:04d}.mp4")
@@ -670,7 +682,7 @@ def ken_burns_assemble(
                     src = pp_path
                 run_ffmpeg(
                     [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                     "-stream_loop", "-1", "-i", src,
+                     *loop_args, "-i", src,
                      "-vf", vf,
                      "-frames:v", str(target_frames),
                      "-an", "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",

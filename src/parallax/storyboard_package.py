@@ -163,9 +163,10 @@ def _script_md(brief: Brief) -> str:
     lines = [f"# {brief.concept_name or brief.goal}", ""]
     if brief.headline:
         lines += ["## Opening headline", "", "On-screen overlay during the first scene. Not spoken.", "", brief.headline, ""]
-    lines += ["## Narration", ""]
+    from .storyboard import spoken_label, spoken_text
+    lines += [f"## {spoken_label(brief)}", ""]
     for scene in brief.script.scenes:
-        lines += [f"### Scene {scene.index:02d} ({scene.resolved_scene_type})", "", scene.vo_text, ""]
+        lines += [f"### Scene {scene.index:02d} ({scene.resolved_scene_type})", "", spoken_text(brief, scene), ""]
     return "\n".join(lines)
 
 

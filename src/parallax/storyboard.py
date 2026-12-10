@@ -176,10 +176,21 @@ def _variety_warnings(brief: Brief) -> list[dict]:
     return warnings
 
 
+def spoken_text(brief: Brief, scene) -> str:
+    """What the audience hears during a scene: narration, or the lyric in a music video."""
+    if brief.resolved_format == "music_video":
+        return scene.lyric or "[instrumental]"
+    return scene.vo_text
+
+
+def spoken_label(brief: Brief) -> str:
+    return "Lyric" if brief.resolved_format == "music_video" else "Narration"
+
+
 SAFE_LINE_CHARS = 18  # longest on_screen_text line judged safe at 9:16 title size; a heuristic, not a measured layout
 
 
-def _scene_layout_and_composition_advisories(scene) -> list[dict]:
+def _scene_layout_and_composition_advisories(scene, music_video: bool = False) -> list[dict]:
     """Catch likely overflow and multi-frame still directions before image work.
 
     Conservative: it identifies directions a reviewer must resolve by choosing one
@@ -202,7 +213,9 @@ def _scene_layout_and_composition_advisories(scene) -> list[dict]:
     if scene.resolved_scene_type == "motion_graphic":
         return advisories
     direction = f"{scene.prompt} {scene.motion_prompt or ''}"
-    compound_matches = list(re.finditer(r"\b(?:diptych|split[ -]?screen|before[ /-]after|montage|collage)\b", direction, re.IGNORECASE))
+    # Montage and collage are ordinary music-video language; only flag them for ads.
+    terms = r"diptych|split[ -]?screen|before[ /-]after" + ("" if music_video else "|montage|collage")
+    compound_matches = list(re.finditer(rf"\b(?:{terms})\b", direction, re.IGNORECASE))
     compound = any(
         not re.search(r"\b(?:no|without|avoid|not|never)\b[^.;\n]*$", direction[max(0, m.start() - 60):m.start()], re.IGNORECASE)
         for m in compound_matches
@@ -252,6 +265,14 @@ def _resolve_timeline(brief: Brief, timeline: list[dict] | None) -> tuple[list[d
     return timeline, "supplied aligned timeline"
 
 
+def _music_pacing(timeline: list[dict]) -> dict:
+    """music_video: whole-song pacing instead of the social-ad opening heuristic."""
+    from .pacing import review_full_pacing
+    report = review_full_pacing(timeline)
+    how = "Move shared start_s/end_s boundaries or re-run `parallax segment`; target ~2.5s shots."
+    return {**report, "warnings": [{**w, "remedies": [{"id": "resegment", "how": how}]} for w in report["warnings"]]}
+
+
 def _pacing_with_lock(pacing: dict, narration_locked: bool) -> dict:
     """Mark each warning with whether the brief declares the narration final. The warning still stands."""
     return {**pacing, "warnings": [{**w, "locked_by_narration": narration_locked} for w in pacing["warnings"]]}
@@ -272,7 +293,7 @@ def review_storyboard(brief: Brief, folder: str | Path, brief_path: str | Path, 
             if isinstance(value, (int, float)) and math.isfinite(value) and value >= 0:
                 first_word_start = float(value)
     gates = open_gates(brief, folder, brief_path)
-    scene_advisories: dict[int, list[dict]] = {scene.index: _scene_layout_and_composition_advisories(scene) for scene in brief.script.scenes}
+    scene_advisories: dict[int, list[dict]] = {scene.index: _scene_layout_and_composition_advisories(scene, brief.resolved_format == "music_video") for scene in brief.script.scenes}
     for scene in brief.script.scenes:
         if scene.resolved_scene_type == "motion_graphic" and not (scene.clip_path and (Path(folder) / scene.clip_path).is_file()):
             scene_advisories[scene.index].append(_missing_clip_advisory(scene))
@@ -291,7 +312,7 @@ def review_storyboard(brief: Brief, folder: str | Path, brief_path: str | Path, 
         "timeline": timeline,
         "timing_basis": timing_basis,
         "supplied_timing": supplied_timing,
-        "pacing": _pacing_with_lock(
+        "pacing": _pacing_with_lock(_music_pacing(timeline) if brief.resolved_format == "music_video" else
             review_opening_pacing(timeline, timing_basis, first_word_start_s=first_word_start), brief.narration_locked),
         "gates": gates,
         "variety": _variety_warnings(brief),
@@ -343,7 +364,7 @@ def _render_text_storyboard(brief: Brief, root: Path, review: dict, project_name
         shot = ' / '.join(filter(None, (scene.shot_type, scene.purpose)))
         aspect = (scene.aspect or brief.aspect).replace(":", " / ")
         sections.append(f'''<article class="scene-page"><div class="frame-mat" style="aspect-ratio: {escape(aspect)}">{image}</div><div class="scene-copy"><h2>{escape(scene_name)}</h2>
-<p class="narration">“{escape(scene.vo_text)}”</p>{desc}
+<p class="narration">“{escape(spoken_text(brief, scene))}”</p>{desc}
 <h3>Scene type</h3><p>{escape(scene_type_label(scene))}</p>
 <h3>Generation prompt</h3><p>{escape(scene.prompt)}</p>
 {on_screen}
@@ -388,7 +409,7 @@ def render_storyboard(brief: Brief, folder: str | Path, review: dict, *, link_ba
     for position, scene in enumerate(brief.script.scenes, start=1):
         kind = scene.resolved_scene_type
         scene_id = (scene.storyboard_id if text_only or "storyboard_id" in scene.model_fields_set else f"{scene.index:02d}") or f"{scene.index:02d}"
-        title = scene.storyboard_title or (scene.vo_text if text_only else scene.prompt)
+        title = scene.storyboard_title or (spoken_text(brief, scene) if text_only else scene.prompt)
         if text_only and len(title) > 90:
             title = title[:87].rsplit(" ", 1)[0] + "…"
         kicker = ((scene.generation_method or kind).replace("_", " ") + (" clip" if scene.generation_method in EXTERNAL_METHODS else "")) if text_only else scene.storyboard_kicker or scene.storyboard_treatment or kind.replace("_", " ").title()
@@ -423,7 +444,7 @@ def render_storyboard(brief: Brief, folder: str | Path, review: dict, *, link_ba
 {image}<div class="scene-copy"><div class="kicker">{escape(scene_id) if text_only else "SCENE " + escape(scene_id)} · {escape(kicker)}</div><h2>{escape(title if source_video else scene.scene_id.replace("_", " "))}</h2>
 <div class="label">Scene type</div><p>{escape(scene_type_label(scene))}</p>
 <div class="label">Brand reference</div><p>{escape(scene_reference_flag(brief, scene))}</p>
-<div class="label">Narration</div><p class="narration">“{escape(scene.vo_text)}”</p>
+<div class="label">{spoken_label(brief)}</div><p class="narration">“{escape(spoken_text(brief, scene))}”</p>
 <div class="label">On-screen text</div><p class="copy-value">{escape(scene.on_screen_text or '—')}</p>
 <div class="label">Timing</div><p class="copy-value">{clock(start)} – {clock(end)} · {duration:.1f} s · minimum usable {duration + brief.timing.handle_s:.1f} s</p>
 {details}{treatment_html}{note_html}</div>
@@ -435,8 +456,8 @@ def render_storyboard(brief: Brief, folder: str | Path, review: dict, *, link_ba
         def shorten(value: str, limit: int = 75) -> str:
             value = " ".join(value.split())
             return value if len(value) <= limit else value[:limit-1].rstrip() + "…"
-        rows = [f'<tr><td>{escape(s.storyboard_id or f"{s.index:02d}")}</td><td>{escape(shorten(s.vo_text))}</td><td>{escape(shorten(s.prompt))}</td><td>{clock(float(t["start_s"]))} – {clock(float(t["end_s"]))}</td><td>{float(t["end_s"])-float(t["start_s"]):.1f} s</td><td>{float(t["end_s"])-float(t["start_s"])+brief.timing.handle_s:.1f} s</td></tr>' for s, t in zip(brief.script.scenes, timeline)]
-        table_head = '<thead><tr><th>#</th><th>VO line</th><th>Prompt</th><th>Interval</th><th>Duration</th><th>Min usable</th></tr></thead>'
+        rows = [f'<tr><td>{escape(s.storyboard_id or f"{s.index:02d}")}</td><td>{escape(shorten(spoken_text(brief, s)))}</td><td>{escape(shorten(s.prompt))}</td><td>{clock(float(t["start_s"]))} – {clock(float(t["end_s"]))}</td><td>{float(t["end_s"])-float(t["start_s"]):.1f} s</td><td>{float(t["end_s"])-float(t["start_s"])+brief.timing.handle_s:.1f} s</td></tr>' for s, t in zip(brief.script.scenes, timeline)]
+        table_head = '<thead><tr><th>#</th><th>{"Lyric" if brief.resolved_format == "music_video" else "VO line"}</th><th>Prompt</th><th>Interval</th><th>Duration</th><th>Min usable</th></tr></thead>'
     def scene_table(items: list[str]) -> str:
         return f'<table>{table_head}<tbody>{"".join(items)}</tbody></table>'
     compact_cover = len(rows) > (8 if text_only else 14)

@@ -34,6 +34,7 @@ from .brief import Brief
 # Plan-key ordering used when serializing to YAML. Keeping a deterministic
 # order makes diffs across iterations readable.
 _TOP_LEVEL_ORDER = (
+    "format",
     "aspect",
     "resolution",
     "animate_resolution",
@@ -184,8 +185,9 @@ def plan_from_brief(
     image_model: str = "mid",
     video_model: str = "draft",
     voice_model: str | None = None,
-    caption_style: str = "anton",
+    caption_style: str | None = None,
     stills_only: bool = False,
+    captions: bool | None = None,
 ) -> PlanResult:
     """Translate a brief.yaml into a fully-resolved plan.yaml.
 
@@ -205,7 +207,9 @@ def plan_from_brief(
         voice_model: Narration model alias. When omitted, Gemini is used
             with Charon except for a known legacy mini voice such as nova.
         caption_style: Caption preset name written into
-            `plan.caption_style`. Defaults to "anton".
+            `plan.caption_style`. Defaults to "anton" ("karaoke" lyric
+            captions for music_video).
+        captions: False writes `captions: skip` (no burned captions).
 
     Returns:
         PlanResult. On success, `plan_path` points at the written file.
@@ -240,8 +244,13 @@ def plan_from_brief(
     assets_dir = folder / "parallax" / "assets"
     manifest = assets_dir / "import-manifest.json"
     records = json.loads(manifest.read_text()) if manifest.is_file() else []
+    music_video = brief.resolved_format == "music_video"
+    if music_video and not plan.get("words_path") and (folder / "parallax" / "lyrics.json").is_file():
+        plan["words_path"] = "parallax/lyrics.json"
     for scene, entry in zip(brief.script.scenes, plan["scenes"]):
-        if scene.clip_path:
+        # music_video maps footage explicitly per shot (clip_path + clip_in_s); Scene_NN
+        # clip names are source clips, not shot ids, so never auto-wire them.
+        if music_video or scene.clip_path:
             continue
         match = re.fullmatch(r"Scene_(\d+)", scene.scene_id, re.IGNORECASE)
         if not match:
@@ -261,7 +270,9 @@ def plan_from_brief(
     voice_model, voice = resolve_voice_defaults(voice_model, plan.get("voice"))
     plan["voice_model"] = voice_model
     plan["voice"] = voice
-    plan["caption_style"] = caption_style
+    plan["caption_style"] = caption_style or ("karaoke" if music_video else "anton")
+    if captions is False:
+        plan["captions"] = "skip"
     resolved_brief = brief_path.expanduser().resolve()
     plan["source_brief"] = str(resolved_brief.relative_to(folder)) if resolved_brief.is_relative_to(folder) else str(resolved_brief)
 
