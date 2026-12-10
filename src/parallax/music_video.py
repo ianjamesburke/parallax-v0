@@ -268,7 +268,8 @@ def build_lyrics(folder: str | Path, *, audio: str | None = None, lyrics: str | 
         source = engine
     for i, line in enumerate(lines):
         line["index"] = i
-    flat = [w for line in lines for w in line["words"]]
+    # line_end makes captions break at lyric line ends even without punctuation.
+    flat = [{**w, **({"line_end": True} if k == len(line["words"]) - 1 else {})} for line in lines for k, w in enumerate(line["words"])]
     rel = song.relative_to(root) if song.is_relative_to(root) else song
     result = {"lyrics_version": 1, "audio": str(rel), "duration_s": round(duration, 3), "source": source,
               **({"match_ratio": round(ratio, 3)} if ratio is not None else {}),

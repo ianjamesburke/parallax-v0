@@ -44,7 +44,7 @@ MUSIC_VIDEO = {
         "Watch the MP4: cuts on lyric lines, captions in sync, duration equals the song.",
     ],
     "scene_fields": {"start_s/end_s": "Song-clock seconds from `parallax segment`; contiguous from 0 to the song end.", "lyric": "Sung text for review; captions come from lyrics.json.",
-                     "clip_path + clip_in_s": "Source clip and in-point (seconds) for this shot.", "still_path": "Still with a slow push-in.", "vo_text": "Not used: music videos have no narration."},
+                     "clip_path + clip_in_s": "Source clip and in-point (seconds) for this shot.", "still_path": "Still with a slow push-in.", "framing": "wide | punch_in (1.25x crop). Unset: adjacent shots from the same source alternate automatically so the cut reads; check warns invisible_cut otherwise.", "vo_text": "Not used: music videos have no narration."},
     "storyboard_prompt": "For each scene write one frozen, concrete, literal-to-lyric image: who (recurring characters exactly as in the character sheets), where, doing what, shot size and angle. Keep story continuity across scenes. Vary shot size or angle on every cut (wide → close-up → over-the-shoulder → insert). Montage is fine. No ad structure: no hook/proof/CTA beats, no on-screen marketing copy beyond what the lyric says.",
     "pacing": "Target 2.5s shots; check warns over 4.5s and errors when the average exceeds 4s or there are fewer than 0.6 x the suggested scenes. A 192s song wants about 77 scenes.",
 }

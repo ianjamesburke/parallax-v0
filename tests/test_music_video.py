@@ -335,3 +335,12 @@ def test_lyric_caption_style():
     assert style["center_y"] == 0.60 and style["uppercase"] and style["highlight_color"]
     words = [{"word": w, "start": i * 0.3, "end": i * 0.3 + 0.25} for i, w in enumerate("she never talks about dieting she eats dessert".split())]
     assert max(len(c["text"].split()) for c in chunk_words(words, "smart", style)) == 4
+
+
+def test_lyric_captions_break_at_line_end():
+    from parallax.captions.chunker import chunk_words
+    from parallax.captions.styles import resolve_caption_style
+    words = [{"word": w, "start": i * 0.3, "end": i * 0.3 + 0.25} for i, w in enumerate("her whole life Meanwhile me gym".split())]
+    words[2]["line_end"] = True
+    texts = [c["text"] for c in chunk_words(words, "smart", resolve_caption_style("lyric"))]
+    assert texts[0] == "her whole life" and not any("life Meanwhile" in t for t in texts)
