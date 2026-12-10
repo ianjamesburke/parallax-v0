@@ -14,7 +14,7 @@ parallax --version
 parallax guide
 ```
 
-For a music video ("here is the song, make the video"): set `format: music_video`, put the song at `P/song.mp3` (and `P/lyrics.txt` if you have the lyrics), then `parallax lyrics --folder P` → `parallax segment --folder P` → map footage per scene (`clip_path` + `clip_in_s`, or `still_path`) → `parallax check --folder P --stage media` → `parallax plan` → `parallax produce`. The song plays untouched at 1.0x, cuts land on lyric lines (~2.5s shots), lyric captions are on. Full steps: `parallax guide music_video`.
+For a music video ("here is the song, make the video"): set `format: music_video`, put the song at `P/song.mp3` (and `P/lyrics.txt` if you have the lyrics), then `parallax lyrics --folder P` → `parallax segment --folder P` → map footage per scene (`clip_path` + `clip_in_s`, or `still_path`) → `parallax check --folder P --stage media` → `parallax plan` → `parallax produce`. The song plays untouched at 1.0x, cuts land on lyric lines (~2.5s shots), lyric captions are on. The editor XML package lands in `P/parallax/output/vN/editor/` with the song (`assets/song.mp3`) as the main audio track. Full steps: `parallax guide music_video`.
 
 For a job with supplied footage (numbered `Scene_NN` clips, a script, and a recorded voiceover):
 
@@ -110,7 +110,7 @@ These work with no key and no provider calls:
 - `parallax ingest`: local WhisperX transcription with word timestamps (the first run may download model weights).
 - `parallax cut`: script-anchored clip assembly, caption burn, and XML editor export when `--audio`/`--words`, `--plan-only`, `--from-manifest`, or a cached voiceover is used (only uncached TTS synthesis uses `OPENROUTER_API_KEY`).
 - `parallax video ...` local tools: `assemble` clips with voiceover and captions, `ken-burns`, `text-overlay`, `app-screen`, `end-card`, `diagram`, and `motion --from-spec` / `--from-html` re-renders.
-- `parallax export editor`: an xmeml v4 and FCPXML 1.10 timeline, assets, and SRT captions for Premiere, Resolve, and Final Cut.
+- `parallax export editor`: an xmeml v4 and FCPXML 1.10 timeline, assets, and SRT captions for Premiere, Resolve, and Final Cut (`produce` also writes this to `parallax/output/vN/editor/` after every run).
 - `parallax validate`, `plan`, `guide`, and `schema`.
 
 Anything that generates with a provider (`produce`, `image generate`, `video animate`, `audio voiceover`, or `cut` when synthesizing a new TTS voiceover) needs the key, and so does `credits`.
@@ -189,7 +189,9 @@ In `brief.yaml` or `plan.yaml`, set `scene_type: motion_graphic` and `motion_sty
 
 ### Editor handoff package (Premiere Pro / DaVinci Resolve / Final Cut Pro)
 
-Export a self-contained, portable folder from any produce run's `manifest.yaml` (defaults to the latest `parallax/output/vN/`):
+Every `parallax produce` run writes this package automatically to `parallax/output/vN/editor/` (the run's own folder), prints its path at the end, and reports it under `editor_export` in `produce --json`. Opt out with `--no-editor-export` (or plan key `editor_export: false`). If the export fails, the MP4 is kept, produce prints a WARNING to stderr and still exits 0 (`editor_export.error` in `--json`).
+
+To re-export by hand, build the same package from any produce run's `manifest.yaml` (defaults to the latest `parallax/output/vN/`):
 
 ```sh
 parallax export editor --folder ./my-project
@@ -199,7 +201,7 @@ parallax export editor --folder ./my-project --music ./bgm.mp3 --music-db -18 --
 Writes `<folder>/editor-handoff/` (override with `--out`):
 - `timeline.xml` — FCP7-style `xmeml` v4 sequence (imports into Premiere Pro and DaVinci Resolve)
 - `timeline.fcpxml` — FCPXML 1.10 sequence (toggle with `--fcpxml/--no-fcpxml`)
-- `assets/` — portable copies of `voiceover.<ext>`, `scene_NN_<kind>.<ext>` (renders Ken Burns MP4s for still scenes by default; pass `--stills-as-is` to keep still images), optional `music.<ext>`, and optional `logo.<ext>`
+- `assets/` — portable copies of the main audio (`voiceover.<ext>`; for music_video runs `song.<ext>`, named "Song" on track A1), `scene_NN_<kind>.<ext>` (renders Ken Burns MP4s for still scenes by default; pass `--stills-as-is` to keep still images), optional `music.<ext>`, and optional `logo.<ext>`
 - `captions/captions.srt` — SubRip subtitle file chunked from `vo_words.json`
 - `reference/` — optional copy of the finished MP4 from the produce run
 - `README.txt` & `handoff.json` — import instructions and machine-readable frame/second manifest
