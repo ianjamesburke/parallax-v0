@@ -2,6 +2,13 @@
 
 Newest releases appear first.
 
+## [0.7.8] — 2026-11-04
+
+### Changes
+- docs: share only the unified storyboard PDF as one review attachment, with a short summary of open flags; keep stills inside it unless the requester asks for individual images.
+- fix: show scene type and explicit brand-reference requirements with project reference IDs and missing/supplied status in HTML and bundled PDF renderings. Include a References needed cover summary on every rendering path, including when none are missing.
+- tests: pin PDF-only review guidance and metadata with and without stills, including the bundled PDF fallback.
+
 ## [0.7.7] — 2026-11-04
 
 ### Changes

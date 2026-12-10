@@ -2,7 +2,8 @@
 from pathlib import Path
 
 from fpdf import FPDF
-from .references import summary
+from .references import summary, scene_reference_flag
+from .storyboard import scene_type_label
 
 
 def render_builtin_pdf(brief, assets: Path, review: dict, output: Path, project_name: str) -> None:
@@ -38,7 +39,7 @@ def render_builtin_pdf(brief, assets: Path, review: dict, output: Path, project_
         if brief.visual_style:
             block("Shared visual style", 11, True, 1)
             block(brief.visual_style, 9, gap=3)
-        if flags := summary(brief):
+        if flags := summary(brief) or "References needed: none":
             block(flags, 9, gap=4, color=(90, 95, 102))
         block("Scene overview", 11, True, 2)
         widths = [18, 72, 85, 36, 23, 19]
@@ -66,7 +67,6 @@ def render_builtin_pdf(brief, assets: Path, review: dict, output: Path, project_
         scale *= .95
     cover(scale, True)
 
-    labels = {r.id: r.description for r in brief.references}
     for scene, timing in zip(brief.script.scenes, review["timeline"]):
         pdf.add_page()
         scene_name = scene.scene_id.replace("_", " ")
@@ -91,8 +91,8 @@ def render_builtin_pdf(brief, assets: Path, review: dict, output: Path, project_
         items += [("Generation prompt", 9, True, True), (scene.prompt, 10, False, False),
                   ("Timing", 9, True, True), (f"{start:.1f} – {end:.1f} s · {end-start:.1f} s · minimum usable {end-start+brief.timing.handle_s:.1f} s", 10, False, False),
                   ("Shot / purpose", 9, True, True), (' / '.join(filter(None, (scene.shot_type, scene.purpose))) or '—', 10, False, False)]
-        refs = ', '.join(labels[r] for r in scene.refs if r in labels)
-        if refs: items.append((f"Refs: {refs}", 9, False, False))
+        items += [("Scene type", 9, True, True), (scene_type_label(scene), 10, False, False),
+                  ("Brand reference", 9, True, True), (scene_reference_flag(brief, scene), 9, False, False)]
         if scene.on_screen_text: items += [("On-screen text", 9, True, True), (scene.on_screen_text, 10, False, False)]
         scale = 1.0
         def content_height(s):

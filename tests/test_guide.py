@@ -323,7 +323,7 @@ def test_footage_guide_and_readme_allow_unused_clips(capsys):
 def _assert_agent_delivery_defaults(text):
     text = text.replace('`', '')
     for required in (
-        'Show the storyboard PDF and stills to the requester in chat for review',
+        'Share ONLY the storyboard PDF as one attachment in chat',
         'Do not upload them anywhere unless asked',
         'Stop at storyboard approval, before any animated scene/video generation or other paid video spend',
         'Before the first review, make the stills with Parallax if OPENROUTER_API_KEY is set',
@@ -395,4 +395,18 @@ def test_readme_pins_agent_delivery_defaults():
     assert '/opt/hatch/bin/hatch_gws_cli drive +upload' in agents
     assert 'Watch the MP4' in agents
 
-    assert agents.index('Before the first review, make the stills') < agents.index('render the storyboard PDF with the stills') < agents.index('Show the storyboard PDF and stills') < agents.index('After approval, generate animated scenes')
+    assert agents.index('Before the first review, make the stills') < agents.index('render the storyboard PDF with the stills') < agents.index('Share ONLY the storyboard PDF') < agents.index('After approval, generate animated scenes')
+
+
+def test_review_wording_removed_from_start_map_topics_and_readme(capsys):
+    from pathlib import Path
+    assert cli.main(['guide']) == 0
+    text = capsys.readouterr().out
+    guide = json.loads(text)
+    assert 'share ONLY the storyboard PDF as one attachment' in guide['start_here']
+    for content in (text, json.dumps(_topic(capsys, 'front_half')), (Path(__file__).resolve().parents[1] / 'README.md').read_text()):
+        assert 'PDF and stills' not in content
+        assert 'one attachment' in content
+        assert 'short summary of open flags' in content
+        assert 'Stills go inside the PDF' in content
+        assert 'Do not post individual stills or scene images in chat unless the requester asks' in content

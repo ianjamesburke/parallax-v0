@@ -237,7 +237,7 @@ def build_guide(group: Any, topic: str | None = None) -> dict:
         return {**header, "topic": topic, "stage": stage, **({"brief": _BRIEF} if topic == "brief" else {})}
     return {
         **header,
-        "start_here": "For storyboard and stills review before animated scene/video generation, read `parallax guide front_half`. For supplied footage and voiceover, read `parallax guide footage_job`.",
+        "start_here": "For review, share ONLY the storyboard PDF as one attachment with a short summary of open flags (references needed, ambiguous takes). Stills go inside the PDF; do not post individual stills or scene images in chat unless the requester asks. Before animated scene/video generation, read `parallax guide front_half`. For supplied footage and voiceover, read `parallax guide footage_job`.",
         "agent_defaults": TOPICS["front_half"]["agent_defaults"],
         "front_half_workflow": TOPICS["front_half"],
         "invocation": "`parallax` stands for however you run this checkout or install, e.g. `uv run parallax`.",

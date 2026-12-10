@@ -15,6 +15,7 @@ import re
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .brief import Brief, ProvidedAsset
+from .references import summary, scene_reference_flag
 from .reference_gates import EDITORIAL, EXTERNAL_METHODS, _referenced, open_gates
 from .pacing import estimate_timeline, review_opening_pacing
 
@@ -313,10 +314,18 @@ def _gates_html(review: dict) -> str:
     )
 
 
+def scene_type_label(scene):
+    """Review category, with graphic intent taking precedence over a locked clip."""
+    if scene.resolved_scene_type == "motion_graphic" or scene.generation_method == "local_graphic":
+        return "motion graphic"
+    if scene.clip_path or scene.generation_method in {"provided", "external", "direct_clip"}:
+        return "supplied clip"
+    return "generated shot"
+
+
 def _render_text_storyboard(brief: Brief, root: Path, review: dict, project_name: str | None, base: Path | None) -> str:
     name = brief.name or brief.title or brief.concept_name or project_name or root.name
-    from .references import summary
-    flags = summary(brief)
+    flags = summary(brief) or "References needed: none"
     cover = f'<h1>{escape(name)} — Storyboard</h1>'
     if brief.visual_style:
         cover += f'<h2>Shared visual style</h2><p>{escape(brief.visual_style)}</p>'
@@ -329,14 +338,13 @@ def _render_text_storyboard(brief: Brief, root: Path, review: dict, project_name
         image = _asset(root, scene.still_path, "Supplied still", link_base=base) if scene.still_path and (root / scene.still_path).is_file() else ''
         image = re.sub(r'<figcaption[^>]*>.*?</figcaption>', '', image) if image else f'<span>{escape(scene_name)} · no image yet</span>'
         desc = f'<h3>Description</h3><p>{escape(scene.storyboard_treatment)}</p>' if scene.storyboard_treatment and scene.storyboard_treatment != scene.prompt else ''
-        labels = {r.id: r.description for r in brief.references}
-        refs = ", ".join(labels[r] for r in scene.refs if r in labels)
-        references = f'<p class="reference-line">Refs: {escape(refs)}</p>' if refs else ''
+        references = f'<p class="reference-line">Brand reference: {escape(scene_reference_flag(brief, scene))}</p>'
         on_screen = f'<h3>On-screen text</h3><p>{escape(scene.on_screen_text)}</p>' if scene.on_screen_text else ''
         shot = ' / '.join(filter(None, (scene.shot_type, scene.purpose)))
         aspect = (scene.aspect or brief.aspect).replace(":", " / ")
         sections.append(f'''<article class="scene-page"><div class="frame-mat" style="aspect-ratio: {escape(aspect)}">{image}</div><div class="scene-copy"><h2>{escape(scene_name)}</h2>
 <p class="narration">“{escape(scene.vo_text)}”</p>{desc}
+<h3>Scene type</h3><p>{escape(scene_type_label(scene))}</p>
 <h3>Generation prompt</h3><p>{escape(scene.prompt)}</p>
 {on_screen}
 <h3>Timing</h3><p>{float(timing["start_s"]):.1f} – {float(timing["end_s"]):.1f} s · {duration:.1f} s · minimum usable {duration + brief.timing.handle_s:.1f} s</p>
@@ -412,7 +420,9 @@ def render_storyboard(brief: Brief, folder: str | Path, review: dict, *, link_ba
                    f'<div class="label">Referenced images</div><p>{escape(", ".join(scene.image_refs)) or "—"}</p>'
                    + ''.join(_asset(root, ref, ref, link_base=base, thumb_px=160) for ref in scene.image_refs if (root / ref).is_file())) if text_only else ''
         pages.append(f'''<article class="scene-page{" text-only" if text_only else ""}" id="scene-{scene.index}">
-{image}<div class="scene-copy"><div class="kicker">{escape(scene_id) if text_only else "SCENE " + escape(scene_id)} · {escape(kicker)}</div><h2>{escape(title)}</h2>
+{image}<div class="scene-copy"><div class="kicker">{escape(scene_id) if text_only else "SCENE " + escape(scene_id)} · {escape(kicker)}</div><h2>{escape(title if source_video else scene.scene_id.replace("_", " "))}</h2>
+<div class="label">Scene type</div><p>{escape(scene_type_label(scene))}</p>
+<div class="label">Brand reference</div><p>{escape(scene_reference_flag(brief, scene))}</p>
 <div class="label">Narration</div><p class="narration">“{escape(scene.vo_text)}”</p>
 <div class="label">On-screen text</div><p class="copy-value">{escape(scene.on_screen_text or '—')}</p>
 <div class="label">Timing</div><p class="copy-value">{clock(start)} – {clock(end)} · {duration:.1f} s · minimum usable {duration + brief.timing.handle_s:.1f} s</p>
@@ -452,6 +462,6 @@ def render_storyboard(brief: Brief, folder: str | Path, review: dict, *, link_ba
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(concept_title)} · Storyboard</title><style>{_STYLE}</style><style>.scene-page.text-only{{grid-template-columns:1.35in 1fr!important;column-gap:18px}}.text-only .frame-mat{{height:2.4in!important;aspect-ratio:auto}}.text-only .position{{left:calc(.5in + 1.35in + 18px)!important}}.text-only .scene-copy{{font-size:9pt;line-height:1.18}}.text-only .scene-copy h2{{font-size:17pt;line-height:1.1;margin:3pt 0 5pt}}.text-only .narration{{font-size:11pt;line-height:1.2}}.text-only .label{{margin:5pt 0 0;font-size:7.5pt}}.text-only p{{margin:1pt 0}}.text-only .review-notes{{margin-top:5pt;padding:3pt 5pt;font-size:8pt}}.cover.text-only-cover th:nth-child(1),.cover.text-only-cover td:nth-child(1){{width:14%;white-space:nowrap}}.cover.text-only-cover th:nth-child(2),.cover.text-only-cover td:nth-child(2){{width:25%}}.cover.text-only-cover th:nth-child(3),.cover.text-only-cover td:nth-child(3){{width:28%}}.cover.text-only-cover th:nth-child(4),.cover.text-only-cover td:nth-child(4){{width:15%}}.cover.text-only-cover th:nth-child(5),.cover.text-only-cover td:nth-child(5),.cover.text-only-cover th:nth-child(6),.cover.text-only-cover td:nth-child(6){{width:9%;white-space:nowrap}}</style></head><body><main>
-<section class="cover{' compact' if compact_cover else ''}{' text-only-cover' if text_only else ''}"><div><div class="kicker">Parallax editorial storyboard</div><h1>{escape(concept_name)} — Storyboard</h1><h1 style="display:none">{escape(concept_name)}</h1>{'<h2 style="display:none">Opening headline</h2>' if brief.headline else ''}<p class="cover-meta">{escape(brief.concept_id or 'v1')} · {len(brief.script.scenes)} scenes · {clock(total)} runtime · {today}{' · Supplied timeline: ' + format(total, '.2f') + 's' if supplied_timing and not source_video else ''}{' · Source video: ' + format(float(source_video['duration_s']), '.2f') + 's' if source_video else ''}</p></div>{cover_table}<div class="footer"><span>{escape(concept_name)} · {escape(brief.concept_id or 'v1')} · Storyboard · {today}</span><span>Cover · page 1 of {len(brief.script.scenes) + 1}</span></div></section>
+<section class="cover{' compact' if compact_cover else ''}{' text-only-cover' if text_only else ''}"><div><div class="kicker">Parallax editorial storyboard</div><h1>{escape(concept_name)} — Storyboard</h1><h1 style="display:none">{escape(concept_name)}</h1>{'<h2 style="display:none">Opening headline</h2>' if brief.headline else ''}<p class="cover-meta">{escape(brief.concept_id or 'v1')} · {len(brief.script.scenes)} scenes · {clock(total)} runtime · {today}{' · Supplied timeline: ' + format(total, '.2f') + 's' if supplied_timing and not source_video else ''}{' · Source video: ' + format(float(source_video['duration_s']), '.2f') + 's' if source_video else ''}</p><p class="cover-note">{escape(summary(brief) or "References needed: none")}</p></div>{cover_table}<div class="footer"><span>{escape(concept_name)} · {escape(brief.concept_id or 'v1')} · Storyboard · {today}</span><span>Cover · page 1 of {len(brief.script.scenes) + 1}</span></div></section>
 {''.join(pages)}{appendix}{compatibility}
 </main></body></html>'''

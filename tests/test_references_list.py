@@ -22,7 +22,7 @@ def test_references_check_and_storyboard(tmp_path):
     assert any(f['severity'] == 'warning' and f['message'] == 'References needed: WellyBox app UI (Scene 06)' for f in result['findings'])
     brief = Brief.from_yaml(path)
     html = render_storyboard(brief, tmp_path, review_storyboard(brief, tmp_path, path), text_only=True)
-    assert 'References needed: WellyBox app UI (Scene 06)' in html and 'Refs: WellyBox app UI' in html
+    assert 'References needed: WellyBox app UI (Scene 06)' in html and 'References needed: wellybox_ui (missing): WellyBox app UI' in html
     assert 'Refs: None' not in html
     data['references'][0].update(status='supplied', paths=['references/no.png'])
     path.write_text(yaml.safe_dump(data))
@@ -58,5 +58,5 @@ def test_pdf_reference_text(tmp_path):
     text = subprocess.run(['pdftotext', '-layout', str(tmp_path / 'storyboard-package/storyboard.pdf'), '-'], check=True, capture_output=True, text=True).stdout
     pages = text.split('\f')
     assert 'References needed: WellyBox app UI (Scene 06)' in pages[0]
-    assert 'Refs: WellyBox app UI' in pages[1]
+    assert 'References needed: wellybox_ui (missing): WellyBox app UI' in pages[1]
     assert 'Refs: None' not in text
