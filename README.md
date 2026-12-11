@@ -368,10 +368,11 @@ Pre-spend coverage: before a paid provider call, Parallax probes every asset the
 That is the song or supplied narration (`song_path`, `audio_path`; ffprobe must read a positive duration),
 each `assets.provided` file (character, product and style references; images must decode),
 each top-level `references` entry, and the `brand` block's `logo`, `logo_on_dark` and `app_screens`.
-A missing or unreadable file, or a reference still marked `status: missing`, stops the run with exit code 1
-and no provider call. To ship without a listed reference, set `status: waived` and a `waiver_reason` on it;
-a waiver without a reason is a schema error. A brief that mentions an app, product, logo or brand but
-declares no brand asset gets a warning, not a block. The check runs in `parallax produce` (`--brief`, or
+A missing or unreadable file stops the run with exit code 1 and no provider call; for a `references` entry
+that means one marked `status: supplied` whose listed path is missing or unreadable. A reference still marked
+`status: missing` is a warning, printed before the cost estimate, and does not stop generation. To record a
+deliberate no, set `status: waived` and a `waiver_reason` on it; a waiver without a reason is a schema error.
+A brief that mentions an app, product, logo or brand but declares no brand asset also gets a warning. The check runs in `parallax produce` (`--brief`, or
 `--plan` through the plan's `source_brief`) and in `parallax image generate` and `parallax video animate`
 when the output lands inside a project (the nearest folder at or above the output path that holds `brief.yaml`).
 `parallax check --folder P` lists each requirement with its path, probe result, severity and fix

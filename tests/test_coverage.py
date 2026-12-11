@@ -55,9 +55,9 @@ def provider(monkeypatch, tmp_path):
     """Real mode with the paid entry points replaced by counters; conftest already fails any HTTP."""
     calls: list[str] = []
 
-    def generate_image(*args, out_dir=None, out_file=None, **kwargs):
+    def generate_image(*args, out_dir: str | Path = ".", out_file: str | Path | None = None, **kwargs):
         calls.append("image")
-        out = Path(out_file) if out_file else Path(str(out_dir)) / "raw.png"
+        out = Path(out_file) if out_file else Path(out_dir) / "raw.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (720, 1280), "#224466").save(out)
         return str(out)
@@ -65,7 +65,15 @@ def provider(monkeypatch, tmp_path):
     monkeypatch.setenv("PARALLAX_TEST_MODE", "0")
     monkeypatch.setenv("PARALLAX_LOG_DIR", str(tmp_path / "logs"))
     monkeypatch.setenv("PARALLAX_USAGE_LOG", str(tmp_path / "usage.ndjson"))
+    def _clip(name: str, out_dir: str | Path) -> Path:
+        calls.append(name)
+        out = Path(out_dir) / "raw.mp4"
+        out.write_bytes(b"clip")
+        return out
+
     monkeypatch.setattr(openrouter, "generate_image", generate_image)
+    monkeypatch.setattr(openrouter, "generate_video", lambda *args, out_dir, **kwargs: _clip("video", out_dir))
+    monkeypatch.setattr(openrouter, "resume_video_job", lambda job_path, out_dir: _clip("resume", out_dir))
     monkeypatch.setattr(openrouter, "check_credits",
                         lambda **kw: calls.append("credits") or SimpleNamespace(remaining=10.0, total=10.0, used=0.0))
     return calls
@@ -98,7 +106,6 @@ def test_valid_declared_assets_pass(tmp_path):
     ({"assets": {"provided": [{"path": "refs/char.png", "kind": "character_ref"}]}}, None, "missing"),
     ({"assets": {"provided": [{"path": "refs/style.png", "kind": "style_ref"}]}}, "refs/style.png", "unreadable"),
     ({"references": [_logo_ref()]}, None, "missing"),
-    ({"references": [_logo_ref(status="missing", paths=[])]}, None, "not supplied"),
     ({"brand": {"logo": "brand/logo.png"}}, None, "missing"),
     ({"audio_path": "vo.mp3"}, "vo.mp3", "unreadable"),
 ])
@@ -112,6 +119,16 @@ def test_missing_or_unreadable_declared_asset_blocks(tmp_path, top, garbage, pro
     assert row["probe"].startswith(probe) and row["remedy"]
     text = format_report(result)
     assert "coverage: blocked" in text and row["probe"] in text and row["remedy"] in text
+
+
+@pytest.mark.parametrize("ref", [_logo_ref(status="missing", paths=[]), _logo_ref(paths=[])])
+def test_reference_not_yet_supplied_warns_without_blocking(tmp_path, ref):
+    """`missing` is the schema default and the front-half flow generates review stills with it set."""
+    result = report(Brief.model_validate(_brief(references=[ref])), tmp_path)
+    assert result["status"] == "ok"
+    [row] = result["requirements"]
+    assert (row["probe"], row["severity"], row["required"]) == ("not supplied", "warning", False) and "waiver_reason" in row["remedy"]
+    assert format_report(result).startswith("coverage: ok (1 declared asset(s) checked, 1 warning(s))")
 
 
 def test_waiver_needs_a_reason_and_is_recorded(tmp_path):
@@ -135,7 +152,6 @@ def test_undeclared_brand_warns_without_blocking(tmp_path):
 
 @pytest.mark.parametrize("top", [
     {"references": [_logo_ref()]},
-    {"references": [_logo_ref(status="missing", paths=[])]},
     {"brand": {"logo": "brand/logo.png"}},
 ])
 def test_produce_never_calls_a_provider_while_a_declared_asset_is_missing(tmp_path, provider, capsys, top):
@@ -157,6 +173,16 @@ def test_produce_proceeds_when_declared_assets_are_valid(tmp_path, provider, cap
     assert "coverage" not in json.loads(capsys.readouterr().out)
 
 
+def test_produce_warns_before_the_estimate_and_proceeds_for_a_reference_marked_missing(tmp_path, provider, capsys):
+    brief = _write(tmp_path, _brief(references=[_logo_ref(status="missing", paths=[])]))
+    assert cli.main(_produce(tmp_path, "--brief", str(brief))) == 0
+    assert provider == ["credits", "image"]
+    out = capsys.readouterr()
+    assert "coverage" not in json.loads(out.out)
+    warning, estimate = out.err.find("WARNING logo logo (scenes none): no path: not supplied"), out.err.find("pre-flight cost estimate")
+    assert 0 <= warning < estimate
+
+
 @needs_ffmpeg
 def test_produce_from_a_plan_rechecks_the_source_brief(tmp_path, provider):
     _tone(tmp_path / "song.mp3")
@@ -168,9 +194,9 @@ def test_produce_from_a_plan_rechecks_the_source_brief(tmp_path, provider):
 
 
 def test_zero_cost_work_is_not_blocked(tmp_path, provider):
-    """Planning and a recut of locked stills spend nothing, so a missing reference does not stop them."""
+    """Planning and a recut of locked stills spend nothing, so a missing declared file does not stop them."""
     _png(tmp_path / "stills/a.png")
-    brief = _write(tmp_path, _brief(scene={"still_path": "stills/a.png"}, references=[_logo_ref(status="missing", paths=[])]))
+    brief = _write(tmp_path, _brief(scene={"still_path": "stills/a.png"}, references=[_logo_ref()]))
     assert cli.main(["plan", "--folder", str(tmp_path), "--stills-only"]) == 0
     assert cli.main(_produce(tmp_path, "--brief", str(brief))) == 0
     assert "image" not in provider
@@ -191,6 +217,29 @@ def test_standalone_generation_inside_a_project_is_gated(tmp_path, provider, cap
     _png(project / "brand/logo.png")
     assert cli.main(argv) == 0
     assert provider == ["image"]
+
+
+def test_video_animate_inside_a_project_is_gated_but_a_paid_job_still_resumes(tmp_path, provider, capsys):
+    project = tmp_path / "project"
+    (project / "parallax/assets").mkdir(parents=True)
+    _write(project, _brief(references=[_logo_ref()]))
+    out = project / "parallax/assets/clip.mp4"
+    argv = ["video", "animate", "--prompt", "slow push in", "--out", str(out)]
+    assert cli.main(argv) == 1
+    assert provider == [] and not out.exists()
+    assert "no provider was called" in capsys.readouterr().err
+
+    # A job receipt means the provider already accepted (and billed) the call: recovering it is not refused.
+    Path(str(out) + ".job.json").write_text("{}")
+    assert cli.main(argv) == 0
+    assert provider == ["resume"] and out.is_file()
+    Path(str(out) + ".job.json").unlink()
+    out.unlink()
+    provider.clear()
+
+    _png(project / "brand/logo.png")
+    assert cli.main(argv) == 0
+    assert provider == ["video"] and out.is_file()
 
 
 def test_standalone_generation_outside_a_project_says_coverage_was_not_checked(tmp_path, provider, capsys):

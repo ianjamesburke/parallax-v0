@@ -143,7 +143,7 @@ class Reference(BaseModel):
     description: str
     status: Literal["supplied", "missing", "waived"] = "missing"
     paths: list[str] = Field(default_factory=list)
-    waiver_reason: str | None = Field(default=None, description="Required with status: waived: why the video ships without this asset. A missing reference blocks paid generation until it is supplied or waived.")
+    waiver_reason: str | None = Field(default=None, description="Required with status: waived: why the video ships without this asset.")
 
     @model_validator(mode="after")
     def _waiver_needs_reason(self):

@@ -313,7 +313,6 @@ def run_plan(
         # Print the estimate before anything touches a provider.
         from .preflight import compute_preflight, format_preflight
         _pf_result = compute_preflight(plan, folder=folder, output_resolution=settings.resolution)
-        print(format_preflight(_pf_result), flush=True)
 
         # Paid work ahead: every asset the source brief declares must be on disk and readable first.
         if settings.mode == ProductionMode.REAL and (not _pf_result.voiceover_locked or any(not s.locked for s in _pf_result.scenes)):
@@ -332,6 +331,7 @@ def run_plan(
                                             final_video=None, stills_dir=None, cost_usd=0.0, coverage=coverage,
                                             error=f"a declared asset is missing or unreadable; no provider was called.\n{format_report(coverage)}")
                 print(format_report(coverage), flush=True)
+        print(format_preflight(_pf_result), flush=True)
 
         # Pre-flight: in real-mode, check OpenRouter credits before any work runs.
         # 402 mid-pipeline is brutal (partial spend on stills, then dies on i2v);

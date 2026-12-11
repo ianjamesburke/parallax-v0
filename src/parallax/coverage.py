@@ -2,6 +2,7 @@
 
 Local and deterministic: no network, no model calls. `report` is shown by `parallax check`;
 `produce` and standalone paid generation refuse to call a provider while its status is `blocked`.
+A reference still marked missing only warns: the reference gates govern scenes without one.
 """
 from __future__ import annotations
 
@@ -62,14 +63,16 @@ def report(brief: Brief, folder: str | Path) -> dict:
                           f"Restore a readable file at {asset.path}, or remove the entry from assets.provided and the scenes' image_refs; "
                           "scenes left without a reference then need `parallax reference resolve --choice no_reference --reason`."))
     for ref in brief.references:
-        base = {"id": ref.id, "kind": ref.kind, "required": True, "scenes": [s.index for s in brief.script.scenes if ref.id in s.refs]}
+        scenes = [s.index for s in brief.script.scenes if ref.id in s.refs]
         fix = f"Supply the file and set status: supplied with paths on reference {ref.id} in brief.yaml, or set status: waived with a waiver_reason."
         if ref.status == "waived":
-            rows.append({**base, "path": None, "probe": f"waived: {ref.waiver_reason}", "severity": "info", "remedy": ""})
+            rows.append({"id": ref.id, "kind": ref.kind, "required": False, "scenes": scenes, "path": None,
+                         "probe": f"waived: {ref.waiver_reason}", "severity": "info", "remedy": ""})
         elif ref.status == "missing" or not ref.paths:
-            rows.append({**base, "path": None, "probe": "not supplied", "severity": "error", "remedy": fix})
+            rows.append({"id": ref.id, "kind": ref.kind, "required": False, "scenes": scenes, "path": None,
+                         "probe": "not supplied", "severity": "warning", "remedy": fix})
         else:
-            rows.extend(_file(ref.id, ref.kind, path, root, base["scenes"], fix) for path in ref.paths)
+            rows.extend(_file(ref.id, ref.kind, path, root, scenes, fix) for path in ref.paths)
     brand = brief.brand or {}
     screens = brand.get("app_screens")
     declared = [("logo", brand.get("logo")), ("logo_on_dark", brand.get("logo_on_dark")),
@@ -89,8 +92,9 @@ def report(brief: Brief, folder: str | Path) -> dict:
 
 
 def format_report(result: dict) -> str:
+    warnings = sum(r["severity"] == "warning" for r in result["requirements"])
     lines = ["coverage: blocked. Paid generation is refused until every ERROR is fixed." if result["status"] == "blocked"
-             else f"coverage: ok ({len(result['requirements'])} declared asset(s) checked)"]
+             else f"coverage: ok ({len(result['requirements'])} declared asset(s) checked, {warnings} warning(s))"]
     for r in result["requirements"]:
         scenes = "" if r["scenes"] is None else f" (scenes {', '.join(map(str, r['scenes'])) or 'none'})"
         path = "" if r["path"] == r["id"] else f" {r['path'] or 'no path'}:"
