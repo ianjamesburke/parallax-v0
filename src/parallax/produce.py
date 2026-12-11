@@ -314,6 +314,20 @@ def run_plan(
         from .preflight import compute_preflight, format_preflight
         _pf_result = compute_preflight(plan, folder=folder, output_resolution=settings.resolution)
 
+        # A scene made outside Parallax is finished only when its clip is supplied: never spend on a
+        # stand-in or render its review still as the shot. stills_only still draws that review still.
+        if settings.mode == ProductionMode.REAL and not settings.stills_only:
+            from .reference_gates import EXTERNAL_METHODS
+            waiting = [s for s in scenes_raw if s.get("generation_method") in EXTERNAL_METHODS and not s.get("clip_path")]
+            if waiting:
+                named = ", ".join(f"scene {s['index']} (generation_method: {s['generation_method']})" for s in waiting)
+                return ProductionResult(status="error", run_id=None, output_dir=None,
+                                        final_video=None, stills_dir=None, cost_usd=0.0,
+                                        error=f"{named}: the clip is made outside Parallax and has not been supplied; no provider was called.\n"
+                                              f"Fix: import the clips with `parallax assets import --folder {folder} --from MEDIA_DIR` and re-run `parallax plan`, "
+                                              "or set each scene's clip_path in brief.yaml. If Parallax should generate a scene, "
+                                              "change its generation_method to still or image_to_video.")
+
         # Paid work ahead: every asset the source brief declares must be on disk and readable first,
         # and a reference still marked missing must not reach a scene this run pays to animate.
         if settings.mode == ProductionMode.REAL and (not _pf_result.voiceover_locked or any(not s.locked for s in _pf_result.scenes)):

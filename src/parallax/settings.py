@@ -211,6 +211,7 @@ class Settings:
     headline_y_position: str | None = None
     headline_font: str | None = None
     headline_fade_in_s: float = 0.0
+    visual_style: str | None = None
 
 
 def _infer_project_resolution(plan: dict, folder: Path, aspect: str = "9:16") -> str:
@@ -377,6 +378,7 @@ def _resolve_settings_from_plan(
         trim_pauses=plan.trim_pauses,
         mode=_resolve_mode(mode),
         titles_cfg=titles_cfg,
+        visual_style=plan.visual_style,
     )
 
 
@@ -502,4 +504,5 @@ def _resolve_settings_from_dict(
         trim_pauses=plan.get("trim_pauses", True),
         mode=_resolve_mode(mode),
         titles_cfg=plan.get("titles", []) or [],
+        visual_style=plan.get("visual_style"),
     )
