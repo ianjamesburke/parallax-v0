@@ -182,7 +182,7 @@ def align_scenes_obj(scenes: list[dict], words_payload: list[dict] | dict) -> li
                    When `total_duration_s` is supplied the final scene is
                    extended to that value so the assembled video matches the
                    audio length exactly — without it, trailing silence past
-                   the last word is lost on mux (`-shortest` trims audio).
+                   the last word plays on after the picture ends.
 
     Invariants enforced on output:
       - scenes[0].start_s == 0          (covers any leading silence)
@@ -227,6 +227,10 @@ def align_scenes_obj(scenes: list[dict], words_payload: list[dict] | dict) -> li
 
     # Approximate avg word duration for short-scene warning.
     avg_word_dur = (float(words[-1]["end"]) / len(words)) if words else 1.0
+
+    # Every scene pinned: the cuts are declared, not found in the words, so a pin says nothing
+    # about which words a scene owns and must not move the word search.
+    declared = all(s.get("duration_s") is not None for s in scenes)
 
     cursor = 0
     for scene, window_cap in zip(scenes, window_caps):
@@ -299,7 +303,7 @@ def align_scenes_obj(scenes: list[dict], words_payload: list[dict] | dict) -> li
         # cursor to the first word at/after the pinned end so the next scene's
         # word search starts at the correct audio position.
         pinned_dur = scene.get("duration_s")
-        if pinned_dur is not None:
+        if pinned_dur is not None and not declared:
             pinned_end_s = word_start_s + float(pinned_dur)
             new_cursor = len(words)
             for j in range(end_idx + 1, len(words)):

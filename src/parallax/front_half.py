@@ -133,8 +133,12 @@ def timing(c):
     if _is_music_video(c):
         yield from music_timing(c); return
     timeline, _ = estimate_timeline([s.model_dump() for s in brief.script.scenes], brief.timing.estimate_wps, brief.timing.speed)
-    c["timing"] = {"basis": "estimated", "estimate_wps": brief.timing.estimate_wps, "speed": brief.timing.speed, "handle_s": brief.timing.handle_s}
-    yield finding("timing_basis", "info", f"Timing is estimated at {brief.timing.estimate_wps:g} words/s × {brief.timing.speed:g}; footage needs a {brief.timing.handle_s:g}s handle.", "Set timing.estimate_wps and timing.speed in brief.yaml to match measured audio when available.")
+    if brief.timed:
+        c["timing"] = {"basis": "declared", "handle_s": brief.timing.handle_s}
+        yield finding("timing_basis", "info", f"Cuts are declared by scene start_s/end_s (video ends at {timeline[-1]['end_s']:.2f}s); footage needs a {brief.timing.handle_s:g}s handle.", "Move a cut by editing the shared start_s/end_s boundary in brief.yaml.")
+    else:
+        c["timing"] = {"basis": "estimated", "estimate_wps": brief.timing.estimate_wps, "speed": brief.timing.speed, "handle_s": brief.timing.handle_s}
+        yield finding("timing_basis", "info", f"Timing is estimated at {brief.timing.estimate_wps:g} words/s × {brief.timing.speed:g}; footage needs a {brief.timing.handle_s:g}s handle.", "Set timing.estimate_wps and timing.speed in brief.yaml to match measured audio when available.")
     if c["stage"] != "media": return
     probe = shutil.which("ffprobe")
     if not probe:

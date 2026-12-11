@@ -191,7 +191,8 @@ class BriefScene(BaseModel):
     motion_style: str | None = None  # HTML/SVG + GSAP motion style preset name (for motion_graphic scenes)
     html_path: str | None = None  # generated or authored HTML motion scene path
     on_screen_text: str | None = None  # storyboard copy; not automatically burned into video
-    # music_video only: time-based scenes cut on the song clock, not on narration.
+    # Declared cut times. music_video: required, on the song clock. voiceover_ad: optional, on every
+    # scene or none; the picture cuts at these times and the narration plays through unmoved.
     start_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     end_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     lyric: str | None = None  # lyric sung during this scene (storyboard + review only; captions come from lyrics.json)
@@ -321,6 +322,11 @@ class Brief(BaseModel):
         return self.format or ("music_video" if self.song_path else "voiceover_ad")
 
     @property
+    def timed(self) -> bool:
+        """Scenes declare start_s/end_s: always for music_video, all-or-none for voiceover_ad."""
+        return bool(self.script.scenes) and self.script.scenes[0].start_s is not None
+
+    @property
     def song(self) -> str | None:
         return self.song_path or (self.audio_path if self.resolved_format == "music_video" else None)
 
@@ -339,24 +345,25 @@ class Brief(BaseModel):
     @model_validator(mode="after")
     def _format_rules(self):
         scenes = self.script.scenes
-        if self.resolved_format != "music_video":
-            timed = [s.scene_id for s in scenes if s.start_s is not None or s.end_s is not None]
-            if timed:
-                raise ValueError(f"start_s/end_s are music_video scene fields ({', '.join(timed[:3])}); set format: music_video or remove them")
+        music_video = self.resolved_format == "music_video"
+        if music_video:
+            if not self.song:
+                raise ValueError("format: music_video needs song_path (the song file, relative to the project folder)")
+            spoken = [s.scene_id for s in scenes if s.vo_text.strip()]
+            if spoken:
+                raise ValueError(f"music_video scenes use lyric, not vo_text ({', '.join(spoken[:3])}); nothing is synthesized. Move the text to lyric.")
+        elif all(s.start_s is None and s.end_s is None for s in scenes):
             return self
-        if not self.song:
-            raise ValueError("format: music_video needs song_path (the song file, relative to the project folder)")
-        spoken = [s.scene_id for s in scenes if s.vo_text.strip()]
-        if spoken:
-            raise ValueError(f"music_video scenes use lyric, not vo_text ({', '.join(spoken[:3])}); nothing is synthesized. Move the text to lyric.")
         previous_end = 0.0
         for s in scenes:
             if s.start_s is None or s.end_s is None:
-                raise ValueError(f"{s.scene_id}: music_video scenes need start_s and end_s (run `parallax segment`)")
+                if music_video:
+                    raise ValueError(f"{s.scene_id}: music_video scenes need start_s and end_s (run `parallax segment`)")
+                raise ValueError(f"{s.scene_id}: needs both start_s and end_s. Cut times go on every scene or on none; add them here or remove start_s/end_s from the other scenes")
             if s.end_s <= s.start_s:
                 raise ValueError(f"{s.scene_id}: end_s {s.end_s} must be after start_s {s.start_s}")
             if abs(s.start_s - previous_end) > 0.011:
-                raise ValueError(f"{s.scene_id}: start_s {s.start_s} must equal the previous scene's end_s {previous_end} (scenes tile the song with no gaps or overlaps)")
+                raise ValueError(f"{s.scene_id}: start_s {s.start_s} must equal the previous scene's end_s {previous_end} (scenes tile the {'song' if music_video else 'video'} with no gaps or overlaps)")
             previous_end = s.end_s
         return self
 
@@ -463,9 +470,9 @@ class Brief(BaseModel):
                     )
         if self.resolved_format == "music_video":
             return self._music_video_plan_skeleton(stills_only=stills_only)
-        # Briefs have no measured timing yet.  Estimate using the configured words/s and voice speed, which
-        # is deliberately conservative: every beat beginning in this window is
-        # animated unless the author explicitly wrote animate: false.
+        # Scene starts are the declared cut times, else an estimate from the configured words/s and
+        # voice speed, which is deliberately conservative: every beat beginning in the opening
+        # window is animated unless the author explicitly wrote animate: false.
         cursor = 0.0
         scenes_out = []
         for s in self.script.scenes:
@@ -476,6 +483,8 @@ class Brief(BaseModel):
                 "index": s.index, "shot_type": s.shot_type,
                 **({"scene_type": "animation"} if auto else ({"scene_type": s.scene_type} if s.scene_type else {})),
                 "vo_text": s.vo_text, "prompt": s.prompt,
+                # Measured from the previous end_s so each cut lands on its declared time.
+                **({"duration_s": round(s.end_s - cursor, 3)} if self.timed else {}),  # type: ignore[operator]
                 **({"animate": True} if animate else {}),
                 **({"motion_prompt": s.motion_prompt or s.prompt} if animate else {}),
                 **({"aspect": s.aspect} if s.aspect else {}), **({"reference_images": s.image_refs} if s.image_refs else {}),
@@ -486,7 +495,8 @@ class Brief(BaseModel):
                 **({"html_path": s.html_path} if s.html_path else {}),
                 **({"regenerate": True} if s.regenerate else {}),
             }
-            scenes_out.append(item); cursor += max(.5, len(s.vo_text.split()) / (self.timing.estimate_wps * self.timing.speed))
+            scenes_out.append(item)
+            cursor = s.end_s if self.timed else cursor + max(.5, len(s.vo_text.split()) / (self.timing.estimate_wps * self.timing.speed))  # type: ignore[assignment]
         return {
             **self._plan_carry_through(stills_only=stills_only),
             **({"voice_prompt": self.voice_prompt} if self.voice_prompt else {}),

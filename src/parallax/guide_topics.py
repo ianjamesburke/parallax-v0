@@ -24,7 +24,7 @@ AGENT_DEFAULTS = {
 FORMAT_STEP = {
     "rule": "Resolve the format before anything else; do not author scenes, stills or clips until brief.yaml sets `format:`. `parallax check --folder P` prints the resolved format and why.",
     "formats": {
-        "voiceover_ad": {"what": "Narrated ad: a script/voiceover drives the scenes; cuts land on spoken words.", "next": "parallax guide front_half (new concept) or parallax guide footage_job (supplied clips + voiceover)"},
+        "voiceover_ad": {"what": "Narrated ad: a script/voiceover drives the scenes; cuts land on spoken words, or on declared start_s/end_s (`parallax guide voiceover_broll`, cut_times).", "next": "parallax guide front_half (new concept) or parallax guide footage_job (supplied clips + voiceover)"},
         "music_video": {"what": "A supplied song (sung lyrics or instrumental) drives the cut: ~2.5s shots on the song clock, song untouched at 1.0x, lyric captions.", "next": "parallax guide music_video"},
     },
     "inference": "No `format:` in brief.yaml → music_video when a song is supplied (song.*/music.* in the folder, brief song_path, or an audio_path) and nothing needs narration (no script.txt, no scene vo_text); otherwise voiceover_ad. \"Here is the song, make the video\" is music_video. Write the format into brief.yaml explicitly.",
@@ -330,8 +330,14 @@ TOPICS: dict[str, dict] = {
             "Transcription can recognize a word whose first phoneme was damaged; exact text matching does not clear audible clicks or clipping.",
             "Pause removal must keep phonetic lead-in; inserted silence cannot recover deleted speech.",
         ],
+        "cut_times": {
+            "use": "To cut at exact times (e.g. to match a reference ad), set start_s and end_s (seconds) on every scene in brief.yaml, or on none. Scenes tile the video from 0: each start_s equals the previous end_s. The picture cuts on those times; `parallax plan` writes them as per-scene duration_s, and storyboard, validate and check show them instead of reading estimates.",
+            "narration": "Narration is one continuous track (every vo_text joined in order). It is never moved, stretched or trimmed to fit a scene, so a line may run across a cut. A scene may have an empty vo_text: a shot with no words of its own, or a cut inside a sentence.",
+            "fit": "If the narration runs more than one frame past the last end_s, produce stops at align with both lengths and the fixes: extend the last scenes, shorten the script, or set the voice_speed it prints. If it ends earlier, the picture holds to the last end_s and the gap is logged.",
+            "move_a_cut": "Edit the shared boundary in brief.yaml (one scene's end_s and the next scene's start_s), then re-run `parallax plan`.",
+        },
         "cuts": [
-            "Narration-driven hard cuts: the incoming scene starts on its first aligned word; the outgoing shot holds through the pause.",
+            "Narration-driven hard cuts (no start_s/end_s in the brief): the incoming scene starts on its first aligned word; the outgoing shot holds through the pause.",
             "Captions keep absolute audio timestamps.",
             "Check the encoded frame before and after representative cuts, including late in the video, to catch accumulated frame rounding.",
             "Explicit duration_s / start_offset_s and overlapping transitions intentionally depart from word-synchronous timing; inspect them before adding a compensating offset.",

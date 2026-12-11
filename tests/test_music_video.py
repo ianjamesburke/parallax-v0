@@ -115,11 +115,6 @@ def test_music_video_rejects_gaps_and_narration():
         Brief.model_validate({**_mv_brief(), "song_path": None})
 
 
-def test_start_s_rejected_for_voiceover():
-    with pytest.raises(Exception, match="music_video scene fields"):
-        Brief.model_validate({"goal": "g", "script": {"scenes": [{"index": 0, "vo_text": "a", "prompt": "p", "start_s": 0, "end_s": 1}]}})
-
-
 # ---------------------------------------------------------------- plan: 1.0x, clip_in_s, push-in
 
 

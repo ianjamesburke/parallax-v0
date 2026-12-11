@@ -141,6 +141,8 @@ parallax produce --folder ./my-project --plan ./my-project/parallax/scratch/plan
 parallax produce --folder ./my-project --brief ./my-project/brief.yaml
 ```
 
+To cut at exact times (for example to match a reference ad), set `start_s` and `end_s` on every scene of a voiceover brief, or on none. Scenes tile the video from 0 and the picture cuts on those times. The narration plays through as one track and is never moved or trimmed: a scene may have an empty `vo_text`, and `produce` stops with the fixes if the narration runs past the last `end_s`. See `parallax guide voiceover_broll` (`cut_times`).
+
 Paid commands (`produce`, `image generate`, `image analyze`, `video animate`, `audio voiceover`) print their estimated cost before the provider call and then proceed. There is no approval step or budget file; watch the estimate, and set a limit on your OpenRouter key as your own backstop. `PARALLAX_TEST_MODE=1` spends nothing.
 
 Iterate by editing `plan.yaml` between runs. Lock approved stills with `still_path:`, audio with `audio_path:` + `words_path:`, animated clips with `clip_path:` — locked assets are reused and only changed scenes regenerate. Per-scene `aspect:` overrides the brief-level value when a single scene needs a different shape.
