@@ -96,6 +96,9 @@ def check_project(folder: str = typer.Option(..., "--folder"), stage: str = type
                        f"mean {p['mean_s']:.2f}s, median {p['median_s']:.2f}s, min {p['min_s']:.2f}s, max {p['max_s']:.2f}s")
         for f in result["findings"]:
             typer.echo(f"{f['severity'].upper()} [{f['id']}]: {f['message']}" + (f"\n  Fix: {f['fix']}" if f['fix'] else ""))
+        if result["coverage"]:
+            from ..coverage import format_report
+            typer.echo(format_report(result["coverage"]))
         typer.echo(f"Project check: {result['status']}.")
     if result["exit_code"]: raise typer.Exit(code=result["exit_code"])
 

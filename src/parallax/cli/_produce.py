@@ -40,7 +40,7 @@ def _produce_cmd(
     no_editor_export: bool = typer.Option(False, "--no-editor-export", help="Skip the editor XML package (timeline.xml, timeline.fcpxml, captions.srt, assets/) that produce writes to parallax/output/vN/editor/ by default."),
     as_json: bool = typer.Option(False, "--json", help="Print the run result as JSON on stdout (progress goes to stderr), including editor_export {path, files} or null when skipped."),
 ) -> int:
-    """Generate stills, narration, and video from a plan or brief. Also writes an editor XML package (Premiere/Resolve/FCP) to parallax/output/vN/editor/ unless --no-editor-export. For supplied footage, use brief → assets import → check → plan → produce (see `parallax guide footage_job`). Spends money; prints the estimated cost first; refuses while reference gates are open."""
+    """Generate stills, narration, and video from a plan or brief. Also writes an editor XML package (Premiere/Resolve/FCP) to parallax/output/vN/editor/ unless --no-editor-export. For supplied footage, use brief → assets import → check → plan → produce (see `parallax guide footage_job`). Spends money; prints the estimated cost first; refuses while reference gates are open or an asset the brief declares is missing or unreadable."""
     if plan is None and brief is None:
         typer.echo("Error: one of --plan or --brief is required", err=True)
         return 2
@@ -378,6 +378,7 @@ def _run_produce_result(
         "cost_usd": _field("cost_usd"),
         "error": _field("error"),
         "editor_export": _field("editor_export"),
+        **({"coverage": _field("coverage")} if _field("coverage") else {}),
     }
     if result.status != "ok":
         print(f"\nError: {result.error}\n", file=sys.stderr)

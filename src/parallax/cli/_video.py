@@ -118,7 +118,7 @@ def video_animate(
     end: Optional[str] = typer.Option(None, "--end", metavar="IMAGE", help="End frame image path. Requires --start."),
     allow_fallback: bool = typer.Option(False, "--allow-fallback", help="Permit a more expensive/capability-reduced provider fallback."),
 ) -> int:
-    """Animate one clip. Spends money; prints the estimated cost first."""
+    """Animate one clip. Spends money; prints the estimated cost first. When the output lands inside a project (brief.yaml at or above it), refuses while an asset the brief declares is missing or unreadable."""
     # Validate mutual exclusion of --start and --ref
     if start is not None and ref:
         typer.echo("Error: --start and --ref are mutually exclusive", err=True)
@@ -154,12 +154,18 @@ def video_animate(
         supported = ", ".join(sorted(s.alias for s in VIDEO_MODELS.values() if s.end_frame))
         print(f"Error: video model {model!r} does not support end frames. Choose one of: {supported}.", file=sys.stderr)
         return 2
+    job_path = Path(str(out_file or (out_dir / "animation")) + ".job.json")
+    # A job receipt means the call is already paid; resuming it is never refused.
+    if not is_test_mode() and not job_path.exists():
+        from ..coverage import standalone_refusal
+        if refusal := standalone_refusal(out_dir):
+            print(refusal, file=sys.stderr)
+            return 1
     if not is_test_mode():
         print_estimate(
             f"video animate --model {model}",
             spec.estimate_video_usd(duration, image_conditioned=start_path is not None or end_path is not None),
         )
-    job_path = Path(str(out_file or (out_dir / "animation")) + ".job.json")
     def persist_job(job: dict) -> None:
         # This callback is invoked immediately after the provider's accepted submit,
         # before the first poll, so an interrupted process leaves a recoverable receipt.

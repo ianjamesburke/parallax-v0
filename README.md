@@ -363,3 +363,19 @@ scene's `refs`. Use references only for the advertised product's own logo,
 packaging, app UI or product photo; a character's own inbox or phone is generic.
 Missing references appear as a non-blocking summary in `parallax check` and on
 the storyboard cover. Run `parallax guide front_half` for an example.
+
+Pre-spend coverage: before a paid provider call, Parallax probes every asset the brief declares.
+That is the song or supplied narration (`song_path`, `audio_path`; ffprobe must read a positive duration),
+each `assets.provided` file (character, product and style references; images must decode),
+each top-level `references` entry, and the `brand` block's `logo`, `logo_on_dark` and `app_screens`.
+A missing or unreadable file, or a reference still marked `status: missing`, stops the run with exit code 1
+and no provider call. To ship without a listed reference, set `status: waived` and a `waiver_reason` on it;
+a waiver without a reason is a schema error. A brief that mentions an app, product, logo or brand but
+declares no brand asset gets a warning, not a block. The check runs in `parallax produce` (`--brief`, or
+`--plan` through the plan's `source_brief`) and in `parallax image generate` and `parallax video animate`
+when the output lands inside a project (the nearest folder at or above the output path that holds `brief.yaml`).
+`parallax check --folder P` lists each requirement with its path, probe result, severity and fix
+(`coverage` in `--json`), and `produce --json` carries the same `coverage` object when it refuses.
+Planning, storyboards, `PARALLAX_TEST_MODE=1`, and runs where every scene and the audio are already locked
+are never blocked. A plan with no `source_brief`, or a standalone command writing outside a project, says
+coverage was not checked. `audio voiceover`, `video motion`, `image analyze` and `cut` are not gated.

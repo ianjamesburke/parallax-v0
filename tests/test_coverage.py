@@ -1,0 +1,223 @@
+"""Pre-spend coverage: declared assets are probed before any paid provider call."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+from PIL import Image
+
+from parallax import cli, openrouter
+from parallax.brief import Brief
+from parallax.coverage import format_report, report
+
+needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg/ffprobe")
+
+# Answers the editorial gate so the reference gates stay out of these tests.
+_NO_REF = [{"gate": "editorial-reference", "choice": "no_reference", "scenes": [0], "note": "test"}]
+
+
+def _png(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (64, 96), "#aabbcc").save(path)
+
+
+def _tone(path: Path) -> None:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", str(path)], check=True)
+
+
+def _brief(scene: dict | None = None, **top) -> dict:
+    return {"goal": "Demo", "reference_decisions": _NO_REF, **top,
+            "script": {"scenes": [{"index": 0, "scene_type": "still", "vo_text": "One two.", "prompt": "A mug on a desk", **(scene or {})}]}}
+
+
+def _music_video(**top) -> dict:
+    return {"goal": "mv", "format": "music_video", "song_path": "song.mp3", "reference_decisions": _NO_REF, **top,
+            "script": {"scenes": [{"index": 0, "start_s": 0.0, "end_s": 2.0, "lyric": "la", "prompt": "a mug on a desk"}]}}
+
+
+def _write(folder: Path, data: dict) -> Path:
+    path = folder / "brief.yaml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    return path
+
+
+def _logo_ref(**over) -> dict:
+    return {"id": "logo", "kind": "logo", "description": "Logo", "status": "supplied", "paths": ["brand/logo.png"], **over}
+
+
+@pytest.fixture
+def provider(monkeypatch, tmp_path):
+    """Real mode with the paid entry points replaced by counters; conftest already fails any HTTP."""
+    calls: list[str] = []
+
+    def generate_image(*args, out_dir=None, out_file=None, **kwargs):
+        calls.append("image")
+        out = Path(out_file) if out_file else Path(str(out_dir)) / "raw.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (720, 1280), "#224466").save(out)
+        return str(out)
+
+    monkeypatch.setenv("PARALLAX_TEST_MODE", "0")
+    monkeypatch.setenv("PARALLAX_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("PARALLAX_USAGE_LOG", str(tmp_path / "usage.ndjson"))
+    monkeypatch.setattr(openrouter, "generate_image", generate_image)
+    monkeypatch.setattr(openrouter, "check_credits",
+                        lambda **kw: calls.append("credits") or SimpleNamespace(remaining=10.0, total=10.0, used=0.0))
+    return calls
+
+
+def _produce(folder: Path, *extra: str) -> list[str]:
+    return ["produce", "--folder", str(folder), "--stills-only", "--json", *extra]
+
+
+# ---------------------------------------------------------------- report
+
+
+@needs_ffmpeg
+def test_valid_declared_assets_pass(tmp_path):
+    for name in ("refs/char.png", "refs/style.png", "brand/logo.png", "brand/screen.png"):
+        _png(tmp_path / name)
+    _tone(tmp_path / "song.mp3")
+    brief = Brief.model_validate(_music_video(
+        assets={"provided": [{"path": "refs/char.png", "kind": "character_ref"}, {"path": "refs/style.png", "kind": "style_ref", "scene_scope": [0]}]},
+        references=[_logo_ref()], brand={"name": "X", "logo": "brand/logo.png", "app_screens": ["brand/screen.png"]}))
+    result = report(brief, tmp_path)
+    assert result["status"] == "ok"
+    assert [(r["kind"], r["path"], r["probe"], r["severity"]) for r in result["requirements"]] == [
+        ("song", "song.mp3", "ok", "ok"), ("character_ref", "refs/char.png", "ok", "ok"), ("style_ref", "refs/style.png", "ok", "ok"),
+        ("logo", "brand/logo.png", "ok", "ok"), ("brand", "brand/logo.png", "ok", "ok"), ("brand", "brand/screen.png", "ok", "ok")]
+    assert all(set(r) == {"id", "kind", "required", "scenes", "path", "probe", "severity", "remedy"} for r in result["requirements"])
+
+
+@pytest.mark.parametrize("top, garbage, probe", [
+    ({"assets": {"provided": [{"path": "refs/char.png", "kind": "character_ref"}]}}, None, "missing"),
+    ({"assets": {"provided": [{"path": "refs/style.png", "kind": "style_ref"}]}}, "refs/style.png", "unreadable"),
+    ({"references": [_logo_ref()]}, None, "missing"),
+    ({"references": [_logo_ref(status="missing", paths=[])]}, None, "not supplied"),
+    ({"brand": {"logo": "brand/logo.png"}}, None, "missing"),
+    ({"audio_path": "vo.mp3"}, "vo.mp3", "unreadable"),
+])
+def test_missing_or_unreadable_declared_asset_blocks(tmp_path, top, garbage, probe):
+    if garbage:
+        (tmp_path / garbage).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / garbage).write_bytes(b"not media")
+    result = report(Brief.model_validate(_brief(**top)), tmp_path)
+    assert result["status"] == "blocked"
+    [row] = [r for r in result["requirements"] if r["severity"] == "error"]
+    assert row["probe"].startswith(probe) and row["remedy"]
+    text = format_report(result)
+    assert "coverage: blocked" in text and row["probe"] in text and row["remedy"] in text
+
+
+def test_waiver_needs_a_reason_and_is_recorded(tmp_path):
+    with pytest.raises(ValueError, match="waiver_reason"):
+        Brief.model_validate(_brief(references=[_logo_ref(status="waived", paths=[])]))
+    with pytest.raises(ValueError, match="waiver_reason"):
+        Brief.model_validate(_brief(references=[_logo_ref(status="waived", paths=[], waiver_reason="  ")]))
+    result = report(Brief.model_validate(_brief(references=[_logo_ref(status="waived", paths=[], waiver_reason="client has no logo yet")])), tmp_path)
+    assert result["status"] == "ok"
+    assert result["requirements"][0]["probe"] == "waived: client has no logo yet" and result["requirements"][0]["severity"] == "info"
+
+
+def test_undeclared_brand_warns_without_blocking(tmp_path):
+    result = report(Brief.model_validate(_brief(scene={"prompt": "The app logo on a phone"})), tmp_path)
+    assert result["status"] == "ok"
+    assert [(r["probe"], r["severity"], r["required"]) for r in result["requirements"]] == [("not declared", "warning", False)]
+
+
+# ---------------------------------------------------------------- produce
+
+
+@pytest.mark.parametrize("top", [
+    {"references": [_logo_ref()]},
+    {"references": [_logo_ref(status="missing", paths=[])]},
+    {"brand": {"logo": "brand/logo.png"}},
+])
+def test_produce_never_calls_a_provider_while_a_declared_asset_is_missing(tmp_path, provider, capsys, top):
+    brief = _write(tmp_path, _brief(**top))
+    assert cli.main(_produce(tmp_path, "--brief", str(brief))) == 1
+    assert provider == []
+    out = capsys.readouterr()
+    payload = json.loads(out.out)
+    assert payload["status"] == "error" and payload["coverage"]["status"] == "blocked"
+    assert [r["severity"] for r in payload["coverage"]["requirements"]] == ["error"]
+    assert "no provider was called" in out.err and "Fix:" in out.err
+
+
+def test_produce_proceeds_when_declared_assets_are_valid(tmp_path, provider, capsys):
+    _png(tmp_path / "brand/logo.png")
+    brief = _write(tmp_path, _brief(references=[_logo_ref()], brand={"logo": "brand/logo.png"}))
+    assert cli.main(_produce(tmp_path, "--brief", str(brief))) == 0
+    assert provider == ["credits", "image"]
+    assert "coverage" not in json.loads(capsys.readouterr().out)
+
+
+@needs_ffmpeg
+def test_produce_from_a_plan_rechecks_the_source_brief(tmp_path, provider):
+    _tone(tmp_path / "song.mp3")
+    _write(tmp_path, _music_video())
+    assert cli.main(["plan", "--folder", str(tmp_path), "--stills-only"]) == 0
+    (tmp_path / "song.mp3").unlink()
+    assert cli.main(_produce(tmp_path, "--plan", str(tmp_path / "parallax/scratch/plan.yaml"))) == 1
+    assert provider == []
+
+
+def test_zero_cost_work_is_not_blocked(tmp_path, provider):
+    """Planning and a recut of locked stills spend nothing, so a missing reference does not stop them."""
+    _png(tmp_path / "stills/a.png")
+    brief = _write(tmp_path, _brief(scene={"still_path": "stills/a.png"}, references=[_logo_ref(status="missing", paths=[])]))
+    assert cli.main(["plan", "--folder", str(tmp_path), "--stills-only"]) == 0
+    assert cli.main(_produce(tmp_path, "--brief", str(brief))) == 0
+    assert "image" not in provider
+
+
+# ---------------------------------------------------------------- standalone generation
+
+
+def test_standalone_generation_inside_a_project_is_gated(tmp_path, provider, capsys):
+    project = tmp_path / "project"
+    project.mkdir()
+    _write(project, _brief(references=[_logo_ref()]))
+    argv = ["image", "generate", "a mug", "--out", str(project / "parallax/assets/x.png")]
+    assert cli.main(argv) == 1
+    assert provider == []
+    assert "no provider was called" in capsys.readouterr().err
+
+    _png(project / "brand/logo.png")
+    assert cli.main(argv) == 0
+    assert provider == ["image"]
+
+
+def test_standalone_generation_outside_a_project_says_coverage_was_not_checked(tmp_path, provider, capsys):
+    assert cli.main(["image", "generate", "a mug", "--out", str(tmp_path / "x.png")]) == 0
+    assert provider == ["image"]
+    assert "Project coverage not checked" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- check
+
+
+def test_check_lists_coverage_in_json_and_human_output(tmp_path, capsys):
+    _write(tmp_path, _brief(references=[_logo_ref()]))
+    cli.main(["check", "--folder", str(tmp_path), "--json"])
+    coverage = json.loads(capsys.readouterr().out)["coverage"]
+    assert coverage["status"] == "blocked"
+    assert coverage["requirements"] == [{
+        "id": "logo", "kind": "logo", "required": True, "scenes": [], "path": "brand/logo.png", "probe": "missing", "severity": "error",
+        "remedy": "Supply the file and set status: supplied with paths on reference logo in brief.yaml, or set status: waived with a waiver_reason."}]
+    cli.main(["check", "--folder", str(tmp_path)])
+    human = capsys.readouterr().out
+    assert "coverage: blocked" in human and "ERROR logo logo (scenes none): brand/logo.png: missing" in human
+
+
+def test_check_still_lists_coverage_when_a_provided_asset_is_missing(tmp_path, capsys):
+    """Brief validation rejects a missing provided file; the coverage list must survive that."""
+    _write(tmp_path, _brief(assets={"provided": [{"path": "refs/char.png", "kind": "character_ref"}]}))
+    cli.main(["check", "--folder", str(tmp_path), "--json"])
+    coverage = json.loads(capsys.readouterr().out)["coverage"]
+    assert coverage["status"] == "blocked" and coverage["requirements"][0]["probe"] == "missing"

@@ -141,8 +141,15 @@ class Reference(BaseModel):
     id: str = Field(pattern=r"^[a-z0-9]+(?:[_-][a-z0-9]+)*$")
     kind: Literal["logo", "packaging", "app_ui", "product", "other"]
     description: str
-    status: Literal["supplied", "missing"] = "missing"
+    status: Literal["supplied", "missing", "waived"] = "missing"
     paths: list[str] = Field(default_factory=list)
+    waiver_reason: str | None = Field(default=None, description="Required with status: waived: why the video ships without this asset. A missing reference blocks paid generation until it is supplied or waived.")
+
+    @model_validator(mode="after")
+    def _waiver_needs_reason(self):
+        if self.status == "waived" and not (self.waiver_reason or "").strip():
+            raise ValueError(f"reference '{self.id}' has status: waived but no waiver_reason; state why the video can ship without it")
+        return self
 
 class Take(BaseModel):
     model_config = ConfigDict(extra="forbid")

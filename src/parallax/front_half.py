@@ -232,10 +232,15 @@ def check_folder(folder, stage="draft"):
     c = {"root": Path(folder).expanduser().resolve(), "stage": stage}
     findings = []
     for check in CHECKS: findings.extend(check(c))
+    from .coverage import project_report
+    # Not c["brief"]: schema drops the brief when a declared file is missing, which is exactly what coverage lists.
+    try: coverage = project_report(c["root"] / "brief.yaml", c["root"])
+    except ValueError: coverage = None  # no readable brief; structure/schema findings already say so
     errors = [f for f in findings if f["severity"] == "error"]
     code = 2 if any(not e["blocked"] for e in errors) else 4 if errors else 0
     return {"check_version": 1, "stage": stage, "status": "invalid" if code == 2 else "blocked" if code == 4 else "ok", "valid": not errors, "provider_calls": 0,
-            "format": c.get("format"), **({"pacing": c["pacing"]} if c.get("pacing") else {}), "findings": findings, "timing": c.get("timing"), "exit_code": code}
+            "format": c.get("format"), **({"pacing": c["pacing"]} if c.get("pacing") else {}), "findings": findings, "timing": c.get("timing"),
+            "coverage": coverage, "exit_code": code}
 
 def import_media(folder: str, source: str) -> dict:
     root, src = Path(folder).expanduser().resolve(), Path(source).expanduser().resolve()
