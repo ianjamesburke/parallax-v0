@@ -27,7 +27,7 @@ def estimate_timeline(scenes: list[dict[str, Any]], estimate_wps: float = 3.0, s
     for position, scene in enumerate(scenes):
         duration = scene.get("duration_s")
         if duration is None and scene.get("start_s") is not None and scene.get("end_s") is not None:
-            duration = float(scene["end_s"]) - float(scene["start_s"])  # music_video: declared song-clock timing
+            duration = float(scene["end_s"]) - float(scene["start_s"])  # brief scenes with declared cut times
         if duration is None:
             estimated = True
             text = re.sub(r"\[[^\]]*\]", "", scene.get("vo_text", ""))

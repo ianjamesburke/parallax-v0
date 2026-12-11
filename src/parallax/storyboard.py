@@ -228,7 +228,7 @@ def _scene_layout_and_composition_advisories(scene, music_video: bool = False) -
             "remedies": [
                 {"id": "representative_frame", "how": "Rewrite prompt as one composition, e.g. the single most telling moment. Narration is unchanged."},
                 {"id": "split_scenes", "how": "Replace the scene with several scenes, each with one composition. Distribute the original vo_text across them in order at word boundaries; "
-                                               "the concatenated vo_text must equal the original narration exactly. A beat with no narration cannot be its own brief scene: vo_text is a required string, an empty one is accepted by the schema but alignment gives it about 0.05s, and BriefScene has no duration field (plan.yaml can pin duration_s after planning, by hand).",
+                                               "the concatenated vo_text must equal the original narration exactly. A beat with no narration can be its own scene only when the brief declares cut times: start_s/end_s on every scene, with that scene's vo_text empty (`parallax guide voiceover_broll`, cut_times). Without cut times, alignment gives an empty vo_text about 0.05s.",
                  "narration": "distribute_verbatim"},
                 {"id": "motion_graphic", "how": "Set scene_type: motion_graphic and supply a locally rendered clip_path before production. No AI generation is used; the panel layout itself is not defined by Parallax."},
             ],
@@ -478,7 +478,7 @@ def render_storyboard(brief: Brief, folder: str | Path, review: dict, *, link_ba
         groups = _reference_groups(brief, root, base)
         missing_refs = ''.join(_asset(root, p, "Scene reference", link_base=base) for s in brief.script.scenes for p in s.image_refs)
         legacy_timing = ' '.join(f'{float(t["end_s"])-float(t["start_s"]):.2f}s supplied timing' for t in timeline)
-        estimate_note = '' if supplied_timing else f'Not spoken; excluded from the reading estimate. Estimated reading time: {total:.1f}s not production timing.'
+        estimate_note = '' if supplied_timing or brief.timed else f'Not spoken; excluded from the reading estimate. Estimated reading time: {total:.1f}s not production timing.'
         compatibility = f'<div style="display:none"><h1>{escape(concept_name)}</h1>{escape(brief.goal)}<h2>Reference and visual-variety review</h2>{_gates_html(review)}{groups}{missing_refs}<h2>Opening headline</h2>{escape(brief.headline or "")} {estimate_note} Opening pacing review. review this hold longer than 3s. No timing advisories. Visual review requires looking at the shots. {" ".join(escape(n) for n in notes)} Supplied timeline: {total:.2f}s. {legacy_timing} 1 animation · 1 motion graphic No scene asset supplied (not a generated still). Concept ID: {escape(brief.concept_id or "")}</div>'
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

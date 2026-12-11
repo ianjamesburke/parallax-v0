@@ -49,7 +49,7 @@ _BRIEF = {
         "note": "No command parses a script file; the operator maps it into brief.yaml by this rule.",
         "headline": "A labeled Headline:/H: section becomes top-level `headline`: opening on-screen text, never spoken, never in vo_text. It is fully opaque on frame 0 by default; use `headline_fade_in_s` only for an explicit override.",
         "narration": "Body text becomes scene `vo_text`, split across scenes at word boundaries; the scenes' vo_text joined in order must equal the body text exactly. Do not paraphrase.",
-        "direction_only_beats": "voiceover_ad only (music_video scenes are time-based; see `parallax guide music_video`). A beat with direction but no narration cannot be its own scene. vo_text is required; an empty vo_text passes the schema but alignment gives that scene about 0.05s, and a brief has no duration field. Split a neighboring scene's vo_text at a word boundary to give the beat narration, or pin duration_s by hand in plan.yaml after planning.",
+        "direction_only_beats": "voiceover_ad only (music_video scenes are time-based; see `parallax guide music_video`). Without cut times, a beat with direction but no narration cannot be its own scene: an empty vo_text passes the schema but alignment gives that scene about 0.05s. Declare cut times (start_s/end_s on every scene; `parallax guide voiceover_broll`, cut_times) and leave its vo_text empty, or split a neighboring scene's vo_text at a word boundary to give the beat narration.",
         "direction": "Visual direction is authored into scene `prompt` (and `motion_prompt` for animation). On-screen copy goes in `on_screen_text`.",
     },
     "brief_fields": {
@@ -74,6 +74,7 @@ _BRIEF = {
         "scoping": "`reference resolve` is scene-scoped: it adds the file to image_refs of the named scenes only and records the asset with scene_scope, so it never becomes global wiring. A hand-authored assets.provided entry with no scene_scope is global: a character_ref covers every shot_type: character scene and a product_ref every shot_type: broll scene.",
         "changing_an_answer": "Humans change their minds. Run `reference resolve` again with --scenes naming the answered scenes: the new answer replaces the old one for exactly those scenes (output lists `replaced`), detaching the old file from them. status describes review readiness only; `produce_blocked` and `blocked_by` say whether produce would refuse right now.",
         "declaration": "Every scene image_refs entry must also be declared in assets.provided with a kind. `validate` and `storyboard` error on an undeclared file instead of ignoring it.",
+        "coverage": "Before generating anything paid, inventory what the request needs (song, story, cast, brand/UI, style references, supplied media) and declare each in brief.yaml: song_path or audio_path, assets.provided, top-level references, and the brand block. `parallax check --folder PROJECT --json` lists every declared asset under `coverage` with its path, probe result, severity and fix. While a declared file is missing or unreadable (song or narration, assets.provided, brand logo and app_screens, or the paths of a reference marked status: supplied), `produce` and in-project `image generate` / `video animate` stop before calling a provider. A reference still marked status: missing depends on what the run pays for: stills (`produce --stills-only`, `image generate`) get a warning printed before the cost estimate and still generate; paid video is refused when a scene being animated cites the reference in refs (`produce` checks the scenes it will animate; in-project `video animate` names no scene, so it refuses while any scene cites one). Scenes with a locked clip are not regenerated and do not count. To record a deliberate no, set status: waived with a waiver_reason; never delete the entry. Nothing checks an asset that is not declared.",
         "review_status": "Provided assets start as review_status: pending. Only a human acceptance sets approved, by editing brief.yaml; the CLI never approves.",
     },
 }
@@ -169,9 +170,9 @@ _STAGES = [
         "goal": "Generate stills, narration, and the video. Outside the storyboard package.",
         "commands": [
             {"command": "models list", "use": "Choose models and read price estimates."},
-            {"command": "produce", "use": "PAID. Prints the cost estimate first, then proceeds; there is no approval step. Refuses to start while reference gates are open (--brief, or --plan: a plan records its source brief).", "pass": ["--folder", "--brief"]},
+            {"command": "produce", "use": "PAID. Prints the cost estimate first, then proceeds; there is no approval step. Refuses to start while reference gates are open, or while an asset the brief declares is missing or unreadable (--brief, or --plan: a plan records its source brief).", "pass": ["--folder", "--brief"]},
         ],
-        "preconditions": ["human approved the storyboard", "no open reference gates", "human has seen the printed estimate"],
+        "preconditions": ["human approved the storyboard", "no open reference gates", "`parallax check` coverage is ok", "human has seen the printed estimate"],
         "human_decision": {"question": "Is the estimate `parallax produce` prints acceptable for this project?", "ask_only_if_unresolved": False},
         "see": ["produce_loop", "asset_locking", "models", "cost", "motion_graphic", "voiceover_broll", "export", "footage_job", "cut"],
         "review_boundary": "Dry run first with PARALLAX_TEST_MODE=1 (stub assets, no network),; it writes nothing into plan.yaml. Lock approved assets before re-running; unlocked scenes regenerate and cost money.",

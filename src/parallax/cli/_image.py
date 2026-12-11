@@ -23,7 +23,7 @@ def image_generate(
     refs: Optional[List[str]] = typer.Option(None, "--ref", "--reference", metavar="PATH", help="Reference image path (can repeat). Model must support references."),
     out: Optional[str] = typer.Option(None, "--out", "--output", "-o", help="Output path. If it ends with a recognized image extension, written to that exact file. Otherwise treated as output directory."),
 ) -> int:
-    """Generate one image. Spends money; prints the estimated cost first."""
+    """Generate one image. Spends money; prints the estimated cost first. When the output lands inside a project (brief.yaml at or above it), refuses while an asset the brief declares is missing or unreadable."""
     return _run_generate(SimpleNamespace(
         image_command="generate",
         prompt=prompt,
@@ -132,6 +132,11 @@ def _run_generate(args) -> int:
     try:
         estimate = resolve(args.model, kind="image").cost_usd + (VISION_CALL_ESTIMATE_USD if refs else 0.0)
         if not is_test_mode():
+            from ..coverage import standalone_refusal
+            dest = out_file.parent if out_file is not None else out_dir
+            if dest is not None and (refusal := standalone_refusal(dest, video=False)):
+                print(refusal, file=sys.stderr)
+                return 1
             print_estimate(f"image generate --model {args.model}", estimate)
         path = generate_image(
             args.prompt,

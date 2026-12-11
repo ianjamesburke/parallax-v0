@@ -142,6 +142,8 @@ parallax produce --folder ./my-project --plan ./my-project/parallax/scratch/plan
 parallax produce --folder ./my-project --brief ./my-project/brief.yaml
 ```
 
+To cut at exact times (for example to match a reference ad), set `start_s` and `end_s` on every scene of a voiceover brief, or on none. Scenes tile the video from 0 and the picture cuts on those times. The narration plays through as one track and is never moved or trimmed: a scene may have an empty `vo_text`, and `produce` stops with the fixes if the narration runs past the last `end_s`. See `parallax guide voiceover_broll` (`cut_times`).
+
 Paid commands (`produce`, `image generate`, `image analyze`, `video animate`, `audio voiceover`, `analyze --visual`, `ingest --visual`) print their estimated cost before the provider call and then proceed. There is no approval step or budget file; watch the estimate, and set a limit on your OpenRouter key as your own backstop. `PARALLAX_TEST_MODE=1` spends nothing.
 
 Iterate by editing `plan.yaml` between runs. Lock approved stills with `still_path:`, audio with `audio_path:` + `words_path:`, animated clips with `clip_path:` — locked assets are reused and only changed scenes regenerate. Per-scene `aspect:` overrides the brief-level value when a single scene needs a different shape.
@@ -375,3 +377,23 @@ scene's `refs`. Use references only for the advertised product's own logo,
 packaging, app UI or product photo; a character's own inbox or phone is generic.
 Missing references appear as a non-blocking summary in `parallax check` and on
 the storyboard cover. Run `parallax guide front_half` for an example.
+
+Pre-spend coverage: before a paid provider call, Parallax probes every asset the brief declares.
+That is the song or supplied narration (`song_path`, `audio_path`; ffprobe must read a positive duration),
+each `assets.provided` file (character, product and style references; images must decode),
+each top-level `references` entry, and the `brand` block's `logo`, `logo_on_dark` and `app_screens`.
+A missing or unreadable file stops the run with exit code 1 and no provider call; for a `references` entry
+that means one marked `status: supplied` whose listed path is missing or unreadable. A reference still marked
+`status: missing` blocks paid video for the scenes that cite it in `refs`: `produce` refuses when it would
+animate such a scene, and in-project `video animate`, which names no scene, refuses while any scene cites one.
+It is only a warning, printed before the cost estimate, when the run pays to animate no scene that cites it:
+stills (`produce --stills-only`, `image generate`), an uncited reference, or citing scenes whose clip is locked. To record a
+deliberate no, set `status: waived` and a `waiver_reason` on it; a waiver without a reason is a schema error.
+A brief that mentions an app, product, logo or brand but declares no brand asset also gets a warning. The check runs in `parallax produce` (`--brief`, or
+`--plan` through the plan's `source_brief`) and in `parallax image generate` and `parallax video animate`
+when the output lands inside a project (the nearest folder at or above the output path that holds `brief.yaml`).
+`parallax check --folder P` lists each requirement with its path, probe result, severity and fix
+(`coverage` in `--json`), and `produce --json` carries the same `coverage` object when it refuses.
+Planning, storyboards, `PARALLAX_TEST_MODE=1`, and runs where every scene and the audio are already locked
+are never blocked. A plan with no `source_brief`, or a standalone command writing outside a project, says
+coverage was not checked. `audio voiceover`, `video motion`, `image analyze` and `cut` are not gated.

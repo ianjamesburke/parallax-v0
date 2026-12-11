@@ -74,6 +74,8 @@ class ProductionResult:
     # {"path", "files", "warnings"} on success; {"path": None, "error"} when the export failed;
     # None when skipped (--no-editor-export, plan editor_export: false, stills_only, or no render).
     editor_export: dict[str, Any] | None = None
+    # The pre-spend coverage report (parallax.coverage.report) when it blocked the run.
+    coverage: dict[str, Any] | None = None
 
 
 def _apply_regenerate_flags(plan: dict, plan_path: Path) -> None:
@@ -311,6 +313,26 @@ def run_plan(
         # Print the estimate before anything touches a provider.
         from .preflight import compute_preflight, format_preflight
         _pf_result = compute_preflight(plan, folder=folder, output_resolution=settings.resolution)
+
+        # Paid work ahead: every asset the source brief declares must be on disk and readable first,
+        # and a reference still marked missing must not reach a scene this run pays to animate.
+        if settings.mode == ProductionMode.REAL and (not _pf_result.voiceover_locked or any(not s.locked for s in _pf_result.scenes)):
+            from .coverage import format_report, project_report
+            source_brief = plan.get("source_brief")
+            if source_brief is None:
+                print("    coverage not checked: the plan has no source_brief, so no brief declares its assets", flush=True)
+            else:
+                try:
+                    coverage = project_report(folder / Path(source_brief).expanduser(), folder,
+                                              paid_video=[s.index for s in _pf_result.scenes if s.kind == "clip" and not s.locked])
+                except ValueError as e:
+                    return ProductionResult(status="error", run_id=None, output_dir=None,
+                                            final_video=None, stills_dir=None, cost_usd=0.0, error=str(e))
+                if coverage["status"] == "blocked":
+                    return ProductionResult(status="error", run_id=None, output_dir=None,
+                                            final_video=None, stills_dir=None, cost_usd=0.0, coverage=coverage,
+                                            error=f"a declared asset is missing or unreadable; no provider was called.\n{format_report(coverage)}")
+                print(format_report(coverage), flush=True)
         print(format_preflight(_pf_result), flush=True)
 
         # Pre-flight: in real-mode, check OpenRouter credits before any work runs.
