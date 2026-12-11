@@ -195,7 +195,7 @@ def _describe_shot(shot: Shot, frames: list[Path], model: str) -> ShotVisual:
             if attempt == 3 or not _is_transient_network_error(exc):
                 raise RuntimeError(
                     f"vision call failed for shot {shot.index} with model {model} ({type(exc).__name__}: {exc}). "
-                    "If the model was retired, update _SHOT_DESCRIBE_MODEL in src/parallax/openrouter/image.py."
+                    "If the model was retired, update VISION_MODEL in src/parallax/openrouter/image.py."
                 ) from exc
             time.sleep(2 ** (attempt - 1))
             continue
@@ -212,7 +212,7 @@ def describe_shots(video: Path, shots: list[Shot], *, parallel: int = 4) -> None
     partway, so billed spend is never lost.
     """
     from .openrouter import capture_cost
-    from .openrouter.image import _SHOT_DESCRIBE_MODEL as model
+    from .openrouter.image import VISION_MODEL as model
 
     test = is_test_mode()
     started = time.monotonic()

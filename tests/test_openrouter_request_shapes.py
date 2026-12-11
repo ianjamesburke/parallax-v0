@@ -72,6 +72,17 @@ class _Recorder:
         self.gets: list[str] = []
 
 
+# Verbatim OpenRouter replies to the reference-describe request, recorded 2026-12-10: a 200 from
+# google/gemini-3.1-flash-lite and the 404 for the retired google/gemini-2.5-flash (user_id redacted).
+_FIXTURES = Path(__file__).parent / "fixtures"
+_DESCRIBE_OK = (_FIXTURES / "openrouter_reference_describe_response.json").read_text()
+_MODEL_RETIRED = (_FIXTURES / "openrouter_retired_model_response.json").read_text()
+
+
+def _reply(url: str, status: int, text: str) -> httpx.Response:
+    return httpx.Response(status, text=text, request=httpx.Request("POST", url))
+
+
 # ---------------------------------------------------------------------------
 # Image
 # ---------------------------------------------------------------------------
@@ -116,7 +127,7 @@ def test_image_real_encodes_reference_images_as_input_references(monkeypatch, tm
 
     def fake_post(url, *, headers, json, timeout):
         rec.posts.append((url, json))
-        return _images_ok()
+        return _reply(url, 200, _DESCRIBE_OK) if url.endswith("/chat/completions") else _images_ok()
     monkeypatch.setattr(httpx, "post", fake_post)
 
     openrouter.generate_image("x", alias="nano-banana", reference_images=[ref], out_dir=tmp_path)
@@ -124,6 +135,57 @@ def test_image_real_encodes_reference_images_as_input_references(monkeypatch, tm
     refs = images_bodies[0]["input_references"]
     assert refs[0]["type"] == "image_url"
     assert refs[0]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_reference_description_reaches_the_image_prompt_the_run_log_and_the_usage_row(monkeypatch, tmp_path):
+    import json as _json
+    rec = _Recorder()
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(b"\x89PNG\r\n\x1a\nfake-ref")
+
+    def fake_post(url, *, headers, json, timeout):
+        rec.posts.append((url, json))
+        return _reply(url, 200, _DESCRIBE_OK) if url.endswith("/chat/completions") else _images_ok()
+    monkeypatch.setattr(httpx, "post", fake_post)
+    run_log = runlog.bind_output_dir(tmp_path / "out")
+
+    openrouter.generate_image("a red apple", alias="draft", reference_images=[ref], out_dir=tmp_path)
+    (describe_url, describe_body), (image_url, image_body) = rec.posts
+    recorded = _json.loads(_DESCRIBE_OK)
+    described = recorded["choices"][0]["message"]["content"]
+    assert describe_url.endswith("/chat/completions") and describe_body["model"] == openrouter.VISION_MODEL
+    assert image_url.endswith("/images")
+    assert described in image_body["prompt"] and image_body["prompt"].endswith("a red apple")
+    events = [_json.loads(line) for line in run_log.read_text().splitlines()]
+    event = next(e for e in events if e["event"] == "openrouter.image.reference_described")
+    assert (event["reference"], event["model"], event["description"]) == (str(ref), openrouter.VISION_MODEL, described)
+    row = _json.loads((tmp_path / "usage.ndjson").read_text())
+    assert row["cost_usd"] == pytest.approx(0.00375 + recorded["usage"]["cost"])
+
+
+def test_failed_reference_describe_blocks_the_paid_image_call(monkeypatch, tmp_path):
+    rec = _Recorder()
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(b"\x89PNG\r\n\x1a\nfake-ref")
+
+    def fake_post(url, *, headers, json, timeout):
+        rec.posts.append((url, json))
+        return _reply(url, 404, _MODEL_RETIRED)
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    with pytest.raises(openrouter.ReferenceDescribeError) as err:
+        openrouter.generate_image("x", alias="draft", reference_images=[ref], out_dir=tmp_path, allow_fallback=True)
+    # One describe attempt: no /images request, and no walk down the image-model fallback chain.
+    assert [url.rsplit("/", 2)[1:] for url, _ in rec.posts] == [["chat", "completions"]]
+    for needed in (str(ref.resolve()), openrouter.VISION_MODEL, "is no longer available on OpenRouter",
+                   "update VISION_MODEL in src/parallax/openrouter/image.py"):
+        assert needed in str(err.value)
+    assert not (tmp_path / "usage.ndjson").exists()
+
+
+def test_missing_reference_file_raises_instead_of_describing_nothing(tmp_path):
+    with pytest.raises(openrouter.ReferenceDescribeError, match="nope.png"):
+        openrouter.describe_reference(tmp_path / "nope.png")
 
 
 def test_image_real_records_billed_cost_not_catalog_cost(monkeypatch, tmp_path):

@@ -223,7 +223,7 @@ def video_motion(
     words: Optional[str] = typer.Option(None, "--words", help="Word-timestamp JSON file."),
     duration: Optional[float] = typer.Option(None, "--duration", help="Duration in seconds (default: from --words or 5.0)."),
     fps: int = typer.Option(30, "--fps", help="Frame rate (default: 30)."),
-    model: Optional[str] = typer.Option(None, "--model", help="OpenRouter LLM model (default: google/gemini-2.5-flash)."),
+    model: Optional[str] = typer.Option(None, "--model", help="OpenRouter LLM model. Default: PARALLAX_MOTION_MODEL if set, else the built-in model named in the cost estimate line."),
     from_html: Optional[str] = typer.Option(None, "--from-html", help="Re-time and re-render an existing HTML scene with zero LLM calls."),
     from_spec: Optional[str] = typer.Option(None, "--from-spec", help="Re-render an existing SceneSpec JSON file with zero LLM calls ($0)."),
     out: Optional[str] = typer.Option(None, "--out", "--output", help="Output MP4 path."),
@@ -235,6 +235,7 @@ def video_motion(
     from pathlib import Path
     from ..html_motion import (
         LayoutViolationError,
+        MotionModelError,
         SceneSpecValidationError,
         _save_rejected_html,
         audit_and_repair_scene,
@@ -405,25 +406,29 @@ def video_motion(
             estimate_motion_cost_usd(),
         )
 
-    spec, html = generate_scene_spec_and_html(
-        scene_text=text,
-        style=style,
-        brand=brand_dict,
-        duration_s=duration_s,
-        words=words_list,
-        model=resolved_model,
-    )
-    spec, html, _audit = audit_and_repair_scene(
-        spec,
-        html,
-        duration_s=duration_s,
-        style=style,
-        brand=brand_dict,
-        words=words_list,
-        model=resolved_model,
-        out_path=out_mp4,
-        scene_text=text,
-    )
+    try:
+        spec, html = generate_scene_spec_and_html(
+            scene_text=text,
+            style=style,
+            brand=brand_dict,
+            duration_s=duration_s,
+            words=words_list,
+            model=resolved_model,
+        )
+        spec, html, _audit = audit_and_repair_scene(
+            spec,
+            html,
+            duration_s=duration_s,
+            style=style,
+            brand=brand_dict,
+            words=words_list,
+            model=resolved_model,
+            out_path=out_mp4,
+            scene_text=text,
+        )
+    except MotionModelError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     target_html.write_text(html, encoding="utf-8")
     target_spec = save_scene_spec(spec, out_mp4)
     if target_html.with_suffix(".spec.json") != target_spec:
