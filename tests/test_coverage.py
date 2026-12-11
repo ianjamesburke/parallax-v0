@@ -50,6 +50,12 @@ def _logo_ref(**over) -> dict:
     return {"id": "logo", "kind": "logo", "description": "Logo", "status": "supplied", "paths": ["brand/logo.png"], **over}
 
 
+_MISSING = _logo_ref(status="missing", paths=[])
+_WAIVED = _logo_ref(status="waived", paths=[], waiver_reason="client has no logo yet")
+# A scene the run pays to animate, citing the logo reference.
+_ANIMATED_WITH_LOGO = {"scene_type": "animation", "animate": True, "refs": ["logo"]}
+
+
 @pytest.fixture
 def provider(monkeypatch, tmp_path):
     """Real mode with the paid entry points replaced by counters; conftest already fails any HTTP."""
@@ -77,6 +83,17 @@ def provider(monkeypatch, tmp_path):
     monkeypatch.setattr(openrouter, "check_credits",
                         lambda **kw: calls.append("credits") or SimpleNamespace(remaining=10.0, total=10.0, used=0.0))
     return calls
+
+
+@pytest.fixture
+def halted(provider, monkeypatch):
+    """Past the coverage gate the next step is the credits call; end the run there rather than render a video."""
+    def check_credits(**kwargs):
+        provider.append("credits")
+        raise openrouter.InsufficientCreditsError("halted after the coverage gate")
+
+    monkeypatch.setattr(openrouter, "check_credits", check_credits)
+    return provider
 
 
 def _produce(folder: Path, *extra: str) -> list[str]:
@@ -121,14 +138,20 @@ def test_missing_or_unreadable_declared_asset_blocks(tmp_path, top, garbage, pro
     assert "coverage: blocked" in text and row["probe"] in text and row["remedy"] in text
 
 
-@pytest.mark.parametrize("ref", [_logo_ref(status="missing", paths=[]), _logo_ref(paths=[])])
-def test_reference_not_yet_supplied_warns_without_blocking(tmp_path, ref):
+@pytest.mark.parametrize("ref", [_MISSING, _logo_ref(paths=[])])
+def test_reference_not_yet_supplied_blocks_only_paid_video_for_a_scene_that_uses_it(tmp_path, ref):
     """`missing` is the schema default and the front-half flow generates review stills with it set."""
-    result = report(Brief.model_validate(_brief(references=[ref])), tmp_path)
-    assert result["status"] == "ok"
-    [row] = result["requirements"]
-    assert (row["probe"], row["severity"], row["required"]) == ("not supplied", "warning", False) and "waiver_reason" in row["remedy"]
-    assert format_report(result).startswith("coverage: ok (1 declared asset(s) checked, 1 warning(s))")
+    brief = Brief.model_validate(_brief(scene={"refs": ["logo"]}, references=[ref]))
+    warns = "not supplied: blocks paid video for scenes 0; review stills still generate"
+    for paid_video, status, severity, probe in [((), "ok", "warning", warns), ([7], "ok", "warning", warns),
+                                                ([0], "blocked", "error", "not supplied: blocks paid video for scenes 0")]:
+        result = report(brief, tmp_path, paid_video)
+        [row] = result["requirements"]
+        assert (result["status"], row["severity"], row["required"], row["probe"]) == (status, severity, severity == "error", probe)
+        assert "waiver_reason" in row["remedy"]
+    assert format_report(report(brief, tmp_path)).startswith("coverage: ok (1 declared asset(s) checked, 1 warning(s))")
+    [unused] = report(Brief.model_validate(_brief(references=[ref])), tmp_path, [0])["requirements"]
+    assert (unused["severity"], unused["probe"]) == ("warning", "not supplied: no scene uses it")
 
 
 def test_waiver_needs_a_reason_and_is_recorded(tmp_path):
@@ -136,7 +159,7 @@ def test_waiver_needs_a_reason_and_is_recorded(tmp_path):
         Brief.model_validate(_brief(references=[_logo_ref(status="waived", paths=[])]))
     with pytest.raises(ValueError, match="waiver_reason"):
         Brief.model_validate(_brief(references=[_logo_ref(status="waived", paths=[], waiver_reason="  ")]))
-    result = report(Brief.model_validate(_brief(references=[_logo_ref(status="waived", paths=[], waiver_reason="client has no logo yet")])), tmp_path)
+    result = report(Brief.model_validate(_brief(scene={"refs": ["logo"]}, references=[_WAIVED])), tmp_path, [0])
     assert result["status"] == "ok"
     assert result["requirements"][0]["probe"] == "waived: client has no logo yet" and result["requirements"][0]["severity"] == "info"
 
@@ -173,14 +196,48 @@ def test_produce_proceeds_when_declared_assets_are_valid(tmp_path, provider, cap
     assert "coverage" not in json.loads(capsys.readouterr().out)
 
 
-def test_produce_warns_before_the_estimate_and_proceeds_for_a_reference_marked_missing(tmp_path, provider, capsys):
-    brief = _write(tmp_path, _brief(references=[_logo_ref(status="missing", paths=[])]))
+def test_stills_only_warns_before_the_estimate_and_proceeds_with_a_missing_reference(tmp_path, provider, capsys):
+    brief = _write(tmp_path, _brief(scene=_ANIMATED_WITH_LOGO, references=[_MISSING]))
     assert cli.main(_produce(tmp_path, "--brief", str(brief))) == 0
     assert provider == ["credits", "image"]
     out = capsys.readouterr()
     assert "coverage" not in json.loads(out.out)
-    warning, estimate = out.err.find("WARNING logo logo (scenes none): no path: not supplied"), out.err.find("pre-flight cost estimate")
-    assert 0 <= warning < estimate
+    warning = out.err.find("WARNING logo logo (scenes 0): not supplied: blocks paid video for scenes 0; review stills still generate")
+    assert 0 <= warning < out.err.find("pre-flight cost estimate")
+
+
+def test_paid_video_for_a_scene_using_a_missing_reference_never_calls_a_provider(tmp_path, halted, capsys):
+    brief = _write(tmp_path, _brief(scene=_ANIMATED_WITH_LOGO, references=[_MISSING]))
+    assert cli.main(["produce", "--folder", str(tmp_path), "--brief", str(brief), "--json"]) == 1
+    assert halted == []
+    out = capsys.readouterr()
+    [row] = json.loads(out.out)["coverage"]["requirements"]
+    assert (row["severity"], row["probe"]) == ("error", "not supplied: blocks paid video for scenes 0")
+    assert "no provider was called" in out.err and "waiver_reason" in out.err
+
+
+def test_paid_video_proceeds_once_the_reference_is_waived(tmp_path, halted, capsys):
+    brief = _write(tmp_path, _brief(scene=_ANIMATED_WITH_LOGO, references=[_WAIVED]))
+    assert cli.main(["produce", "--folder", str(tmp_path), "--brief", str(brief), "--json"]) == 1
+    assert halted == ["credits"]
+    payload = json.loads(capsys.readouterr().out)
+    assert "coverage" not in payload and "halted after the coverage gate" in payload["error"]
+
+
+@needs_ffmpeg
+def test_paid_video_proceeds_when_only_a_locked_scene_uses_the_missing_reference(tmp_path, halted, capsys):
+    (tmp_path / "clips").mkdir()
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=180x320:rate=24:duration=1",
+                    "-pix_fmt", "yuv420p", str(tmp_path / "clips/a.mp4")], check=True)
+    data = _brief(scene={"clip_path": "clips/a.mp4", "refs": ["logo"]}, references=[_MISSING])
+    data["script"]["scenes"].append({"index": 1, "scene_type": "animation", "animate": True, "vo_text": "Three four.", "prompt": "Steam rising"})
+    data["reference_decisions"] = [{**_NO_REF[0], "scenes": [0, 1]}]
+    brief = _write(tmp_path, data)
+    assert cli.main(["produce", "--folder", str(tmp_path), "--brief", str(brief), "--json"]) == 1
+    assert halted == ["credits"]
+    out = capsys.readouterr()
+    assert "coverage" not in json.loads(out.out)
+    assert "WARNING logo logo (scenes 0): not supplied: blocks paid video for scenes 0; review stills still generate" in out.err
 
 
 @needs_ffmpeg
@@ -242,6 +299,29 @@ def test_video_animate_inside_a_project_is_gated_but_a_paid_job_still_resumes(tm
     assert provider == ["video"] and out.is_file()
 
 
+def test_video_animate_refuses_while_any_scene_uses_a_missing_reference(tmp_path, provider, capsys):
+    project = tmp_path / "project"
+    (project / "parallax/assets").mkdir(parents=True)
+    _write(project, _brief(scene={"refs": ["logo"]}, references=[_MISSING]))
+    out = project / "parallax/assets/clip.mp4"
+    animate = ["video", "animate", "--prompt", "slow push in", "--out", str(out)]
+    assert cli.main(animate) == 1
+    assert provider == [] and not out.exists()
+    err = capsys.readouterr().err
+    assert "not supplied: blocks paid video for scenes 0" in err and "does not know which scene it animates" in err
+
+    # A still is not paid video: the same project only warns.
+    assert cli.main(["image", "generate", "a mug", "--out", str(project / "parallax/assets/x.png")]) == 0
+    assert provider == ["image"]
+    assert "WARNING logo logo (scenes 0): not supplied" in capsys.readouterr().err
+
+    for allowed in (_brief(scene={"refs": ["logo"]}, references=[_WAIVED]), _brief(references=[_MISSING])):
+        provider.clear()
+        _write(project, allowed)
+        assert cli.main(animate) == 0
+        assert provider == ["video"]
+
+
 def test_standalone_generation_outside_a_project_says_coverage_was_not_checked(tmp_path, provider, capsys):
     assert cli.main(["image", "generate", "a mug", "--out", str(tmp_path / "x.png")]) == 0
     assert provider == ["image"]
@@ -262,6 +342,15 @@ def test_check_lists_coverage_in_json_and_human_output(tmp_path, capsys):
     cli.main(["check", "--folder", str(tmp_path)])
     human = capsys.readouterr().out
     assert "coverage: blocked" in human and "ERROR logo logo (scenes none): brand/logo.png: missing" in human
+
+
+def test_check_says_what_a_missing_reference_will_stop(tmp_path, capsys):
+    _write(tmp_path, _brief(scene={"refs": ["logo"]}, references=[_MISSING]))
+    cli.main(["check", "--folder", str(tmp_path), "--json"])
+    coverage = json.loads(capsys.readouterr().out)["coverage"]
+    [row] = coverage["requirements"]
+    assert coverage["status"] == "ok" and row["severity"] == "warning"
+    assert row["probe"] == "not supplied: blocks paid video for scenes 0; review stills still generate"
 
 
 def test_check_still_lists_coverage_when_a_provided_asset_is_missing(tmp_path, capsys):

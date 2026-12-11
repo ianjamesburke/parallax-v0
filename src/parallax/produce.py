@@ -314,7 +314,8 @@ def run_plan(
         from .preflight import compute_preflight, format_preflight
         _pf_result = compute_preflight(plan, folder=folder, output_resolution=settings.resolution)
 
-        # Paid work ahead: every asset the source brief declares must be on disk and readable first.
+        # Paid work ahead: every asset the source brief declares must be on disk and readable first,
+        # and a reference still marked missing must not reach a scene this run pays to animate.
         if settings.mode == ProductionMode.REAL and (not _pf_result.voiceover_locked or any(not s.locked for s in _pf_result.scenes)):
             from .coverage import format_report, project_report
             source_brief = plan.get("source_brief")
@@ -322,7 +323,8 @@ def run_plan(
                 print("    coverage not checked: the plan has no source_brief, so no brief declares its assets", flush=True)
             else:
                 try:
-                    coverage = project_report(folder / Path(source_brief).expanduser(), folder)
+                    coverage = project_report(folder / Path(source_brief).expanduser(), folder,
+                                              paid_video=[s.index for s in _pf_result.scenes if s.kind == "clip" and not s.locked])
                 except ValueError as e:
                     return ProductionResult(status="error", run_id=None, output_dir=None,
                                             final_video=None, stills_dir=None, cost_usd=0.0, error=str(e))

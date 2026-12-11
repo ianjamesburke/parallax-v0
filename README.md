@@ -370,7 +370,10 @@ each `assets.provided` file (character, product and style references; images mus
 each top-level `references` entry, and the `brand` block's `logo`, `logo_on_dark` and `app_screens`.
 A missing or unreadable file stops the run with exit code 1 and no provider call; for a `references` entry
 that means one marked `status: supplied` whose listed path is missing or unreadable. A reference still marked
-`status: missing` is a warning, printed before the cost estimate, and does not stop generation. To record a
+`status: missing` blocks paid video for the scenes that cite it in `refs`: `produce` refuses when it would
+animate such a scene, and in-project `video animate`, which names no scene, refuses while any scene cites one.
+It is only a warning, printed before the cost estimate, when the run pays to animate no scene that cites it:
+stills (`produce --stills-only`, `image generate`), an uncited reference, or citing scenes whose clip is locked. To record a
 deliberate no, set `status: waived` and a `waiver_reason` on it; a waiver without a reason is a schema error.
 A brief that mentions an app, product, logo or brand but declares no brand asset also gets a warning. The check runs in `parallax produce` (`--brief`, or
 `--plan` through the plan's `source_brief`) and in `parallax image generate` and `parallax video animate`

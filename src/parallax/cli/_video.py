@@ -158,7 +158,7 @@ def video_animate(
     # A job receipt means the call is already paid; resuming it is never refused.
     if not is_test_mode() and not job_path.exists():
         from ..coverage import standalone_refusal
-        if refusal := standalone_refusal(out_dir):
+        if refusal := standalone_refusal(out_dir, video=True):
             print(refusal, file=sys.stderr)
             return 1
     if not is_test_mode():

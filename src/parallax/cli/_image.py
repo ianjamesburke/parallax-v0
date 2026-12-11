@@ -134,7 +134,7 @@ def _run_generate(args) -> int:
         if not is_test_mode():
             from ..coverage import standalone_refusal
             dest = out_file.parent if out_file is not None else out_dir
-            if dest is not None and (refusal := standalone_refusal(dest)):
+            if dest is not None and (refusal := standalone_refusal(dest, video=False)):
                 print(refusal, file=sys.stderr)
                 return 1
             print_estimate(f"image generate --model {args.model}", estimate)

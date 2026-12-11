@@ -2,12 +2,13 @@
 
 Local and deterministic: no network, no model calls. `report` is shown by `parallax check`;
 `produce` and standalone paid generation refuse to call a provider while its status is `blocked`.
-A reference still marked missing only warns: the reference gates govern scenes without one.
+A reference still marked missing blocks only paid video for a scene that uses it; review stills still generate.
 """
 from __future__ import annotations
 
 import shutil
 import sys
+from collections.abc import Collection
 from pathlib import Path
 
 from .brief import Brief
@@ -49,8 +50,12 @@ def _file(id: str, kind: str, path: str, root: Path, scenes: list[int] | None, r
             "severity": "ok" if probe == "ok" else "error", "remedy": "" if probe == "ok" else remedy}
 
 
-def report(brief: Brief, folder: str | Path) -> dict:
-    """List each declared asset with its probe result, severity and remedy. `scenes: null` means project-wide."""
+def report(brief: Brief, folder: str | Path, paid_video: Collection[int] = ()) -> dict:
+    """List each declared asset with its probe result, severity and remedy. `scenes: null` means project-wide.
+
+    `paid_video`: scene indexes this invocation will pay to animate. A reference not yet
+    supplied is an error only when one of those scenes uses it.
+    """
     root = Path(folder).expanduser().resolve()
     rows: list[dict] = []
     audio = brief.song or brief.audio_path
@@ -69,8 +74,12 @@ def report(brief: Brief, folder: str | Path) -> dict:
             rows.append({"id": ref.id, "kind": ref.kind, "required": False, "scenes": scenes, "path": None,
                          "probe": f"waived: {ref.waiver_reason}", "severity": "info", "remedy": ""})
         elif ref.status == "missing" or not ref.paths:
-            rows.append({"id": ref.id, "kind": ref.kind, "required": False, "scenes": scenes, "path": None,
-                         "probe": "not supplied", "severity": "warning", "remedy": fix})
+            paying = sorted(set(scenes).intersection(paid_video))
+            probe = (f"not supplied: blocks paid video for scenes {_indexes(paying)}" if paying
+                     else f"not supplied: blocks paid video for scenes {_indexes(scenes)}; review stills still generate" if scenes
+                     else "not supplied: no scene uses it")
+            rows.append({"id": ref.id, "kind": ref.kind, "required": bool(paying), "scenes": scenes, "path": None,
+                         "probe": probe, "severity": "error" if paying else "warning", "remedy": fix})
         else:
             rows.extend(_file(ref.id, ref.kind, path, root, scenes, fix) for path in ref.paths)
     brand = brief.brand or {}
@@ -91,33 +100,41 @@ def report(brief: Brief, folder: str | Path) -> dict:
     return {"status": "blocked" if any(r["severity"] == "error" for r in rows) else "ok", "requirements": rows}
 
 
+def _indexes(scenes: list[int]) -> str:
+    return ", ".join(map(str, scenes))
+
+
 def format_report(result: dict) -> str:
     warnings = sum(r["severity"] == "warning" for r in result["requirements"])
     lines = ["coverage: blocked. Paid generation is refused until every ERROR is fixed." if result["status"] == "blocked"
              else f"coverage: ok ({len(result['requirements'])} declared asset(s) checked, {warnings} warning(s))"]
     for r in result["requirements"]:
-        scenes = "" if r["scenes"] is None else f" (scenes {', '.join(map(str, r['scenes'])) or 'none'})"
-        path = "" if r["path"] == r["id"] else f" {r['path'] or 'no path'}:"
+        scenes = "" if r["scenes"] is None else f" (scenes {_indexes(r['scenes']) or 'none'})"
+        path = "" if r["path"] in (None, r["id"]) else f" {r['path']}:"
         lines.append(f"  {r['severity'].upper()} {r['kind']} {r['id']}{scenes}:{path} {r['probe']}")
         if r["remedy"]:
             lines.append(f"    Fix: {r['remedy']}")
     return "\n".join(lines)
 
 
-def project_report(brief_path: str | Path, folder: str | Path) -> dict:
-    """`report` for a brief on disk. Raises ValueError naming the brief when it cannot be read."""
+def _load(brief_path: str | Path) -> Brief:
     try:
-        brief = Brief.from_yaml(brief_path)
+        return Brief.from_yaml(brief_path)
     except Exception as exc:
         raise ValueError(f"coverage cannot be checked: brief {brief_path} is missing or invalid ({exc}). Fix or restore it.") from exc
-    return report(brief, folder)
 
 
-def standalone_refusal(dest: Path) -> str | None:
+def project_report(brief_path: str | Path, folder: str | Path, paid_video: Collection[int] = ()) -> dict:
+    """`report` for a brief on disk. Raises ValueError naming the brief when it cannot be read."""
+    return report(_load(brief_path), folder, paid_video)
+
+
+def standalone_refusal(dest: Path, *, video: bool) -> str | None:
     """Gate for a paid standalone command writing into `dest`: the refusal text, or None to proceed.
 
     The project is the nearest folder at or above `dest` holding brief.yaml. Outside any
-    project nothing is declared, so stderr says coverage was not checked.
+    project nothing is declared, so stderr says coverage was not checked. `video`: the
+    command pays for video; it names no scene, so every scene counts as the one animated.
     """
     dest = dest.expanduser().resolve()
     root = next((d for d in (dest, *dest.parents) if (d / "brief.yaml").is_file()), None)
@@ -125,10 +142,14 @@ def standalone_refusal(dest: Path) -> str | None:
         print(f"Project coverage not checked: no brief.yaml at or above {dest}.", file=sys.stderr, flush=True)
         return None
     try:
-        result = project_report(root / "brief.yaml", root)
+        brief = _load(root / "brief.yaml")
     except ValueError as exc:
         return f"Error: {exc}"
+    result = report(brief, root, [s.index for s in brief.script.scenes] if video else ())
     if result["status"] == "blocked":
-        return f"Error: project {root} declares an asset that is missing or unreadable; no provider was called.\n{format_report(result)}"
+        unsupplied = any(r["severity"] == "error" and r["path"] is None for r in result["requirements"])
+        return (f"Error: project {root} declares an asset that is missing or unreadable; no provider was called.\n{format_report(result)}"
+                + ("\nThis command does not know which scene it animates, so a reference any scene uses must be supplied, "
+                   "or waived with status: waived and a waiver_reason, before it pays for video." if unsupplied else ""))
     print(format_report(result), file=sys.stderr, flush=True)
     return None
