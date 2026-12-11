@@ -324,7 +324,8 @@ def run_plan(
             else:
                 try:
                     coverage = project_report(folder / Path(source_brief).expanduser(), folder,
-                                              paid_video=[s.index for s in _pf_result.scenes if s.kind == "clip" and not s.locked])
+                                              paid_video=[s.index for s in _pf_result.scenes if s.kind == "clip" and not s.locked],
+                                              paid_stills=[s.index for s in _pf_result.scenes if s.kind == "still" and not s.locked])
                 except ValueError as e:
                     return ProductionResult(status="error", run_id=None, output_dir=None,
                                             final_video=None, stills_dir=None, cost_usd=0.0, error=str(e))

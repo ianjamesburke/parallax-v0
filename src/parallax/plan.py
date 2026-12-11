@@ -226,6 +226,8 @@ class Plan(BaseModel):
     voice_model: str = DEFAULT_VOICE_MODEL
     voice_prompt: str | None = None
     brand: dict[str, Any] | None = None
+    # Shared art direction, appended to every generated still and clip prompt.
+    visual_style: str | None = None
     style: str | None = None
     style_hint: str | None = None
     pronunciations: dict[str, str] = Field(default_factory=dict)
