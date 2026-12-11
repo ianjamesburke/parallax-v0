@@ -178,7 +178,6 @@ class BriefScene(BaseModel):
     brand_ref: BrandRef = Field(default_factory=BrandRef)
     refs: list[str] = Field(default_factory=list)
     takes: list[Take] = Field(default_factory=list)
-    pause_after_s: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     shot_type: Literal["character", "broll", "screen"] = "broll"
     scene_type: Literal["still", "animation", "motion_graphic"] | None = None
     vo_text: str
@@ -576,7 +575,6 @@ SCENE_REVIEW_ONLY = {
     "purpose": "storyboard label",
     "brand_ref": "legacy; folded into references and refs when the brief loads",
     "refs": "gate input; coverage and the reference gates read it from the source brief",
-    "pause_after_s": "counted in the storyboard timing estimate only; the render inserts no pause (narration is one continuous track)",
     "on_screen_text": "storyboard copy; not burned into video",
     "storyboard_id": "storyboard presentation",
     "storyboard_title": "storyboard presentation",

@@ -31,7 +31,7 @@ def estimate_timeline(scenes: list[dict[str, Any]], estimate_wps: float = 3.0, s
         if duration is None:
             estimated = True
             text = re.sub(r"\[[^\]]*\]", "", scene.get("vo_text", ""))
-            duration = len(text.split()) / (estimate_wps * speed) + scene.get("pause_after_s", 0.0)
+            duration = len(text.split()) / (estimate_wps * speed)
         duration = max(0.0, float(duration))
         timeline.append({"index": scene.get("index", position), "start_s": cursor, "end_s": cursor + duration})
         cursor += duration
