@@ -283,7 +283,7 @@ class Brief(BaseModel):
     # music_video: a supplied song drives time-based scenes; inferred when song_path is set.
     format: Literal["voiceover_ad", "music_video"] | None = None
     song_path: str | None = None  # music_video: the song, played untouched at 1.0x
-    captions: bool | None = None  # music_video: lyric captions default on; false turns them off
+    captions: bool | None = None  # false turns burned captions off; unset or true leaves them on
     visual_style: str | None = None
     concept_name: str | None = None
     name: str | None = None
