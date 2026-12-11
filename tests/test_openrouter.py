@@ -105,10 +105,12 @@ def test_image_real_mode_round_trip(monkeypatch, tmp_path):
 
 
 @pytest.mark.live
-def test_vision_model_is_still_listed_on_openrouter():
-    """A retired vision model fails every reference describe, `image analyze` and `analyze --visual`."""
+def test_vision_and_motion_models_are_still_listed_on_openrouter():
+    """A retired vision model fails every reference describe, `image analyze` and `analyze --visual`;
+    a retired motion model fails every generated motion graphic."""
+    from parallax.html_motion import DEFAULT_MOTION_MODEL
     listed = {m["id"] for m in httpx.get(f"{openrouter._BASE}/models", timeout=30.0).json()["data"]}
-    assert openrouter.VISION_MODEL in listed
+    assert {openrouter.VISION_MODEL, DEFAULT_MOTION_MODEL} <= listed
 
 
 def test_video_real_mode_with_bad_key_exhausts_when_only_cheaper_fallback_exists(monkeypatch, tmp_path):
