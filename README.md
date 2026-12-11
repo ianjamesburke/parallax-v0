@@ -168,7 +168,7 @@ Read what a finished video is made of (a reference ad, supplied footage, or a Pa
 
 ```sh
 parallax analyze ad.mp4                 # writes ad.analysis.json: source facts, word timestamps, and one entry per shot
-parallax analyze ad.mp4 --visual        # paid: each shot also gets a description, shot size, on-screen text, has_person, has_brand
+parallax analyze ad.mp4 --visual        # paid: each shot also gets a description, shot size, imagery (live action, 3D animation, 2D illustration, motion graphics, screen recording), on-screen text, has_person, has_brand
 parallax schema analysis                # JSON Schema of the file
 ```
 

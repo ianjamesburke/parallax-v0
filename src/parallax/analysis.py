@@ -76,6 +76,14 @@ class ShotVisual(BaseModel):
             "or other graphic with no camera framing)."
         )
     )
+    # Not named `medium`: that name pulled shot_size to "medium" on a wide shot in 4 of 4 live calls (2026-12-10).
+    imagery: Literal["live_action", "3d_animation", "2d_illustration", "motion_graphics", "screen_recording"] = Field(
+        description=(
+            "What kind of imagery the shot is, the dominant one: live_action (filmed people, places or objects), "
+            "3d_animation (rendered 3D characters or scenes), 2d_illustration (drawn or painted flat artwork), "
+            "motion_graphics (kinetic type, diagrams, UI-style animation), screen_recording (a captured device or app screen)."
+        )
+    )
     on_screen_text: str = Field(
         description="All text visible in the frames, verbatim, in reading order, each distinct text once; empty string if none."
     )
@@ -178,21 +186,23 @@ def _describe_shot(shot: Shot, frames: list[Path], model: str) -> ShotVisual:
     from .openrouter import describe_frames
     from .openrouter.retry import _is_transient_network_error
 
-    for attempt in range(3):
+    attempt = 0
+    while True:
         try:
             raw = describe_frames(frames, _DESCRIBE_PROMPT, ShotVisual.model_json_schema(), model=model)
-            break
         except Exception as exc:
-            if attempt == 2 or not _is_transient_network_error(exc):
+            attempt += 1
+            if attempt == 3 or not _is_transient_network_error(exc):
                 raise RuntimeError(
                     f"vision call failed for shot {shot.index} with model {model} ({type(exc).__name__}: {exc}). "
                     "If the model was retired, update _SHOT_DESCRIBE_MODEL in src/parallax/openrouter/image.py."
                 ) from exc
-            time.sleep(2 ** attempt)
-    try:
-        return ShotVisual.model_validate_json(raw)
-    except ValueError as exc:
-        raise RuntimeError(f"model {model} returned JSON that does not match the shot schema for shot {shot.index}: {raw[:300]}") from exc
+            time.sleep(2 ** (attempt - 1))
+            continue
+        try:
+            return ShotVisual.model_validate_json(raw)
+        except ValueError as exc:
+            raise RuntimeError(f"model {model} returned JSON that does not match the shot schema for shot {shot.index}: {raw[:300]}") from exc
 
 
 def describe_shots(video: Path, shots: list[Shot], *, parallel: int = 4) -> None:
@@ -211,7 +221,7 @@ def describe_shots(video: Path, shots: list[Shot], *, parallel: int = 4) -> None
             if test:
                 for shot in shots:
                     shot.visual = ShotVisual(description="test-mode stub: no vision call was made", shot_size="medium",
-                                             on_screen_text="", has_person=False, has_brand=False)
+                                             imagery="live_action", on_screen_text="", has_person=False, has_brand=False)
             else:
                 with tempfile.TemporaryDirectory(prefix="parallax-analyze-") as tmp, \
                         ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:

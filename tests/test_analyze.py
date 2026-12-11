@@ -80,8 +80,9 @@ def test_analyze_visual_replays_a_recorded_openrouter_reply(tmp_path, monkeypatc
     assert "Estimated cost: ~$0.0020 (analyze --visual: 2 shots)" in capsys.readouterr().err
     result = analysis.Analysis.model_validate_json(out.read_text())
     assert [s.visual for s in result.shots] == [analysis.ShotVisual(
-        description="A woman with long purple hair and a diamond necklace looks directly at the camera with a serious expression.",
-        shot_size="close", on_screen_text="TURNED ON ME", has_person=True, has_brand=False)] * 2
+        description="A 3D animated woman with purple hair looks directly at the camera with a serious expression.",
+        shot_size="close", imagery="3d_animation", on_screen_text="TURNED ON ME",
+        has_person=True, has_brand=False)] * 2
     # A shot of 1 s or longer sends two frames, a shorter one sends its middle frame.
     frames = sorted(sum(part["type"] == "image_url" for part in body["messages"][0]["content"]) for body in bodies)
     assert frames == [1, 2]
