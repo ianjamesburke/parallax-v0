@@ -2,6 +2,22 @@
 
 Newest releases appear first.
 
+## [0.8.2] — 2026-12-10
+
+### Added
+- feat: `parallax analyze VIDEO [--visual]` writes the observable facts of a finished video as JSON: source, word timestamps, and one entry per shot with its cut times and spoken text. `--visual` adds a per-shot description, shot size, imagery type, on-screen text, and whether a person or a logo is visible (paid; prints the estimate first). `parallax schema analysis` prints the schema. `ingest --visual` runs on the same code; its "not implemented" stub is gone.
+- feat: a `voiceover_ad` brief can declare cut times: `start_s`/`end_s` on every scene or on none, tiling from 0. The picture cuts on those times and the narration plays through as one track; a timed scene may have empty `vo_text`. If the narration ends after the last `end_s`, `produce` stops at align with both lengths and a `voice_speed` that fits.
+- feat: pre-spend coverage check. `produce`, in-project `image generate` and `video animate` stop before any provider call while a declared asset is missing or unreadable (song or narration, `assets.provided`, brand logo and app screens, the paths of a `supplied` reference). A reference still marked `missing` blocks paid video for the scenes that use it and only warns for review stills. `status: waived` needs a `waiver_reason`. `parallax check` lists every declared asset under `coverage`.
+
+### Fixed
+- Reference descriptions, `parallax image analyze` and `parallax video motion` pointed at a model OpenRouter retired. Reference descriptions failed silently and stills were generated without them. All vision calls now use one `VISION_MODEL`; a failed description stops the image call before spend, and a retired motion model fails with one clear line.
+- Word times after numerals. The aligner gave digits and symbols one audio frame each, so words after "$500,000" landed early; this affected captions and cuts in `produce` as well as `analyze`. Numerals are now aligned as spoken and keep their written form.
+- `music_video` plans dropped the brief's `brand` block.
+- A narrated plan with every scene pinned raised a false "TTS audio ended early" warning.
+
+### Changed
+- Tests have a 120 s default per-test timeout, so a hung test fails by name.
+
 ## [0.8.1] — 2026-12-10
 
 ### Added
