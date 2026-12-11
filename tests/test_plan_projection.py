@@ -65,7 +65,7 @@ def test_review_only_fields_do_not_change_the_plan(format):
     top = {"concept_name": "c", "name": "n", "title": "t", "concept_id": "id", "narration_locked": True, "success_criteria": ["x"],
            "references": [{"id": "logo", "kind": "logo", "description": "Logo"}],
            "reference_decisions": _NO_REF}
-    scene = {"purpose": "cta", "refs": ["logo"], "brand_ref": {"status": "missing", "note": "Box"}, "pause_after_s": 0.5, "on_screen_text": "HI",
+    scene = {"purpose": "cta", "refs": ["logo"], "brand_ref": {"status": "missing", "note": "Box"}, "on_screen_text": "HI",
              "storyboard_id": "S1", "storyboard_title": "t", "storyboard_kicker": "k", "storyboard_treatment": "tr"}
     assert (set(top), set(scene)) == (set(brief_module.BRIEF_REVIEW_ONLY) - {"goal"}, set(brief_module.SCENE_REVIEW_ONLY))
     assert _brief(format, top, scene).to_plan_skeleton() == _brief(format).to_plan_skeleton()
