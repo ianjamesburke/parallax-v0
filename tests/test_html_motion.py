@@ -134,11 +134,35 @@ def test_cli_list_styles_text_and_json(capsys: pytest.CaptureFixture[str]) -> No
 
 def test_default_motion_model_and_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PARALLAX_MOTION_MODEL", raising=False)
-    assert DEFAULT_MOTION_MODEL == "google/gemini-2.5-flash"
-    assert resolve_motion_model() == "google/gemini-2.5-flash"
+    assert resolve_motion_model() == DEFAULT_MOTION_MODEL
     monkeypatch.setenv("PARALLAX_MOTION_MODEL", "google/gemini-2.5-flash-lite")
     assert resolve_motion_model() == "google/gemini-2.5-flash-lite"
     assert resolve_motion_model("custom/model") == "custom/model"
+
+
+def test_retired_motion_model_exits_with_one_line_naming_the_model_and_the_constant(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Replays OpenRouter's real 404 for the retired google/gemini-2.5-flash (recorded 2026-12-10)."""
+    import httpx
+
+    recorded = (Path(__file__).parent / "fixtures" / "openrouter_retired_model_response.json").read_text()
+    monkeypatch.setenv("PARALLAX_TEST_MODE", "0")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setenv("PARALLAX_USAGE_LOG", str(tmp_path / "usage.ndjson"))
+    monkeypatch.setattr(
+        httpx, "post",
+        lambda url, *, headers, json, timeout: httpx.Response(404, text=recorded, request=httpx.Request("POST", url)),
+    )
+    out = tmp_path / "scene.mp4"
+    rc = cli.main(["video", "motion", "--style", "flat-explainer", "--text", "Stop phone scams", "--duration", "3",
+                   "--out", str(out), "--model", "google/gemini-2.5-flash"])
+    err = capsys.readouterr().err
+    assert rc == 1 and not out.exists() and "Traceback" not in err
+    (error_line,) = [line for line in err.splitlines() if line.startswith("Error:")]
+    for needed in ("google/gemini-2.5-flash", "is no longer available on OpenRouter",
+                   "DEFAULT_MOTION_MODEL in src/parallax/html_motion.py"):
+        assert needed in error_line
 
 
 # ---------------------------------------------------------------------------

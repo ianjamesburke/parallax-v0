@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from parallax.planner import PlanResult, plan_from_brief
@@ -313,3 +314,28 @@ def test_wired_kinds_do_not_print_warning(tmp_path, capsys):
 
     captured = capsys.readouterr()
     assert "WARNING" not in captured.out
+
+
+# The 0.8.1 music_video skeleton built its own top-level dict and dropped `brand`.
+_BRAND = {"name": "RISE", "logo": "brand/logo.png", "app_screens": ["brand/screen01.jpg"], "cta": "Try RISE free"}
+_BRAND_SCENES = {
+    "voiceover_ad": [{"index": 0, "vo_text": "Wake up better.", "prompt": "the app product at sunrise"}],
+    "music_video": [{"index": 0, "start_s": 0.0, "end_s": 2.0, "lyric": "rise", "prompt": "the app product at sunrise"}],
+}
+
+
+@pytest.mark.parametrize("fmt", ["music_video", "voiceover_ad"])
+def test_plan_carries_brief_brand_block(tmp_path, fmt):
+    from parallax.validate import validate_plan
+
+    payload = {"goal": "Rise app", "format": fmt, "brand": _BRAND, "script": {"scenes": _BRAND_SCENES[fmt]}}
+    if fmt == "music_video":
+        payload["song_path"] = "song.mp3"
+        (tmp_path / "song.mp3").write_bytes(b"x")
+
+    result = plan_from_brief(_write_brief(tmp_path, payload), folder=tmp_path)
+
+    assert result.ok and result.plan_path is not None
+    assert yaml.safe_load(result.plan_path.read_text())["brand"] == _BRAND
+    codes = [w.get("code") for w in validate_plan(result.plan_path, tmp_path)["warnings"]]
+    assert "brand_assets_missing" not in codes

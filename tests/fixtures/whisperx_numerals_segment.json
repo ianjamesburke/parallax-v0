@@ -1,0 +1,679 @@
+{
+ "whisper_segment": {
+  "text": " Oh, nice car. What do you do for a living? I own a personal injury law firm. What's your secret of success? I used to make $500,000 a year, spending $180,000 on marketing agencies. Last year, I made $1.3 million to spend $16.99 a month on MegaAI. You do the math.",
+  "start": 0.217,
+  "end": 16.433
+ },
+ "align_word_segments_by_text": {
+  " Oh, nice car. What do you do for a living? I own a personal injury law firm. What's your secret of success? I used to make $500,000 a year, spending $180,000 on marketing agencies. Last year, I made $1.3 million to spend $16.99 a month on MegaAI. You do the math.": [
+   {
+    "word": "Oh,",
+    "start": 0.437,
+    "end": 0.557,
+    "score": 0.636
+   },
+   {
+    "word": "nice",
+    "start": 0.617,
+    "end": 0.838,
+    "score": 0.721
+   },
+   {
+    "word": "car.",
+    "start": 0.938,
+    "end": 1.218,
+    "score": 0.842
+   },
+   {
+    "word": "What",
+    "start": 1.238,
+    "end": 1.338,
+    "score": 0.64
+   },
+   {
+    "word": "do",
+    "start": 1.358,
+    "end": 1.398,
+    "score": 0.153
+   },
+   {
+    "word": "you",
+    "start": 1.418,
+    "end": 1.518,
+    "score": 0.63
+   },
+   {
+    "word": "do",
+    "start": 1.538,
+    "end": 1.678,
+    "score": 0.9
+   },
+   {
+    "word": "for",
+    "start": 1.718,
+    "end": 1.839,
+    "score": 0.837
+   },
+   {
+    "word": "a",
+    "start": 1.859,
+    "end": 1.879,
+    "score": 0.007
+   },
+   {
+    "word": "living?",
+    "start": 1.919,
+    "end": 2.219,
+    "score": 0.827
+   },
+   {
+    "word": "I",
+    "start": 2.479,
+    "end": 2.539,
+    "score": 0.938
+   },
+   {
+    "word": "own",
+    "start": 2.599,
+    "end": 2.9,
+    "score": 0.814
+   },
+   {
+    "word": "a",
+    "start": 2.92,
+    "end": 2.94,
+    "score": 0.103
+   },
+   {
+    "word": "personal",
+    "start": 3.02,
+    "end": 3.38,
+    "score": 0.872
+   },
+   {
+    "word": "injury",
+    "start": 3.4,
+    "end": 3.7,
+    "score": 0.335
+   },
+   {
+    "word": "law",
+    "start": 3.72,
+    "end": 3.801,
+    "score": 0.175
+   },
+   {
+    "word": "firm.",
+    "start": 3.821,
+    "end": 4.041,
+    "score": 0.503
+   },
+   {
+    "word": "What's",
+    "start": 4.141,
+    "end": 4.321,
+    "score": 0.731
+   },
+   {
+    "word": "your",
+    "start": 4.341,
+    "end": 4.481,
+    "score": 0.934
+   },
+   {
+    "word": "secret",
+    "start": 4.521,
+    "end": 4.882,
+    "score": 0.85
+   },
+   {
+    "word": "of",
+    "start": 4.922,
+    "end": 5.002,
+    "score": 0.768
+   },
+   {
+    "word": "success?",
+    "start": 5.042,
+    "end": 5.562,
+    "score": 0.934
+   },
+   {
+    "word": "I",
+    "start": 5.742,
+    "end": 5.782,
+    "score": 1.0
+   },
+   {
+    "word": "used",
+    "start": 5.843,
+    "end": 5.983,
+    "score": 0.659
+   },
+   {
+    "word": "to",
+    "start": 6.003,
+    "end": 6.043,
+    "score": 1.0
+   },
+   {
+    "word": "make",
+    "start": 6.083,
+    "end": 6.203,
+    "score": 0.908
+   },
+   {
+    "word": "$500,000",
+    "start": 6.223,
+    "end": 6.483,
+    "score": 0.953
+   },
+   {
+    "word": "a",
+    "start": 6.523,
+    "end": 6.543,
+    "score": 0.0
+   },
+   {
+    "word": "year,",
+    "start": 6.563,
+    "end": 6.703,
+    "score": 0.402
+   },
+   {
+    "word": "spending",
+    "start": 6.723,
+    "end": 7.004,
+    "score": 0.231
+   },
+   {
+    "word": "$180,000",
+    "start": 7.024,
+    "end": 7.284,
+    "score": 0.835
+   },
+   {
+    "word": "on",
+    "start": 7.304,
+    "end": 7.344,
+    "score": 0.0
+   },
+   {
+    "word": "marketing",
+    "start": 7.384,
+    "end": 7.764,
+    "score": 0.396
+   },
+   {
+    "word": "agencies.",
+    "start": 7.825,
+    "end": 8.145,
+    "score": 0.604
+   },
+   {
+    "word": "Last",
+    "start": 8.165,
+    "end": 8.245,
+    "score": 0.206
+   },
+   {
+    "word": "year,",
+    "start": 8.265,
+    "end": 8.405,
+    "score": 0.138
+   },
+   {
+    "word": "I",
+    "start": 8.445,
+    "end": 8.465,
+    "score": 0.0
+   },
+   {
+    "word": "made",
+    "start": 8.485,
+    "end": 8.605,
+    "score": 0.41
+   },
+   {
+    "word": "$1.3",
+    "start": 8.625,
+    "end": 8.705,
+    "score": 0.96
+   },
+   {
+    "word": "million",
+    "start": 8.785,
+    "end": 9.006,
+    "score": 0.275
+   },
+   {
+    "word": "to",
+    "start": 9.046,
+    "end": 9.186,
+    "score": 0.914
+   },
+   {
+    "word": "spend",
+    "start": 9.246,
+    "end": 9.386,
+    "score": 0.732
+   },
+   {
+    "word": "$16.99",
+    "start": 9.406,
+    "end": 9.686,
+    "score": 0.958
+   },
+   {
+    "word": "a",
+    "start": 9.706,
+    "end": 9.726,
+    "score": 0.0
+   },
+   {
+    "word": "month",
+    "start": 9.746,
+    "end": 9.907,
+    "score": 0.27
+   },
+   {
+    "word": "on",
+    "start": 9.927,
+    "end": 9.967,
+    "score": 0.014
+   },
+   {
+    "word": "MegaAI.",
+    "start": 9.987,
+    "end": 10.167,
+    "score": 0.314
+   },
+   {
+    "word": "You",
+    "start": 10.187,
+    "end": 10.247,
+    "score": 0.0
+   },
+   {
+    "word": "do",
+    "start": 10.267,
+    "end": 10.327,
+    "score": 0.246
+   },
+   {
+    "word": "the",
+    "start": 10.347,
+    "end": 10.427,
+    "score": 0.165
+   },
+   {
+    "word": "math.",
+    "start": 10.847,
+    "end": 11.068,
+    "score": 0.665
+   }
+  ],
+  "Oh, nice car. What do you do for a living? I own a personal injury law firm. What's your secret of success? I used to make five hundred thousand dollars a year, spending one hundred eighty thousand dollars on marketing agencies. Last year, I made one dollar.three million to spend sixteen dollars.ninety-nine a month on MegaAI. You do the math.": [
+   {
+    "word": "Oh,",
+    "start": 0.437,
+    "end": 0.557,
+    "score": 0.636
+   },
+   {
+    "word": "nice",
+    "start": 0.617,
+    "end": 0.838,
+    "score": 0.721
+   },
+   {
+    "word": "car.",
+    "start": 0.938,
+    "end": 1.218,
+    "score": 0.842
+   },
+   {
+    "word": "What",
+    "start": 1.238,
+    "end": 1.338,
+    "score": 0.64
+   },
+   {
+    "word": "do",
+    "start": 1.358,
+    "end": 1.398,
+    "score": 0.153
+   },
+   {
+    "word": "you",
+    "start": 1.418,
+    "end": 1.518,
+    "score": 0.63
+   },
+   {
+    "word": "do",
+    "start": 1.538,
+    "end": 1.678,
+    "score": 0.9
+   },
+   {
+    "word": "for",
+    "start": 1.718,
+    "end": 1.839,
+    "score": 0.837
+   },
+   {
+    "word": "a",
+    "start": 1.859,
+    "end": 1.879,
+    "score": 0.007
+   },
+   {
+    "word": "living?",
+    "start": 1.919,
+    "end": 2.219,
+    "score": 0.827
+   },
+   {
+    "word": "I",
+    "start": 2.479,
+    "end": 2.539,
+    "score": 0.938
+   },
+   {
+    "word": "own",
+    "start": 2.599,
+    "end": 2.9,
+    "score": 0.814
+   },
+   {
+    "word": "a",
+    "start": 2.92,
+    "end": 2.94,
+    "score": 0.103
+   },
+   {
+    "word": "personal",
+    "start": 3.02,
+    "end": 3.38,
+    "score": 0.872
+   },
+   {
+    "word": "injury",
+    "start": 3.4,
+    "end": 3.7,
+    "score": 0.335
+   },
+   {
+    "word": "law",
+    "start": 3.72,
+    "end": 3.801,
+    "score": 0.175
+   },
+   {
+    "word": "firm.",
+    "start": 3.821,
+    "end": 4.041,
+    "score": 0.503
+   },
+   {
+    "word": "What's",
+    "start": 4.141,
+    "end": 4.321,
+    "score": 0.731
+   },
+   {
+    "word": "your",
+    "start": 4.341,
+    "end": 4.481,
+    "score": 0.934
+   },
+   {
+    "word": "secret",
+    "start": 4.521,
+    "end": 4.882,
+    "score": 0.85
+   },
+   {
+    "word": "of",
+    "start": 4.922,
+    "end": 5.002,
+    "score": 0.768
+   },
+   {
+    "word": "success?",
+    "start": 5.042,
+    "end": 5.562,
+    "score": 0.934
+   },
+   {
+    "word": "I",
+    "start": 5.742,
+    "end": 5.782,
+    "score": 1.0
+   },
+   {
+    "word": "used",
+    "start": 5.843,
+    "end": 5.983,
+    "score": 0.659
+   },
+   {
+    "word": "to",
+    "start": 6.003,
+    "end": 6.043,
+    "score": 1.0
+   },
+   {
+    "word": "make",
+    "start": 6.083,
+    "end": 6.223,
+    "score": 0.784
+   },
+   {
+    "word": "five",
+    "start": 6.263,
+    "end": 6.463,
+    "score": 0.828
+   },
+   {
+    "word": "hundred",
+    "start": 6.483,
+    "end": 6.683,
+    "score": 0.795
+   },
+   {
+    "word": "thousand",
+    "start": 6.723,
+    "end": 7.004,
+    "score": 0.876
+   },
+   {
+    "word": "dollars",
+    "start": 7.024,
+    "end": 7.284,
+    "score": 0.779
+   },
+   {
+    "word": "a",
+    "start": 7.324,
+    "end": 7.344,
+    "score": 0.968
+   },
+   {
+    "word": "year,",
+    "start": 7.384,
+    "end": 7.604,
+    "score": 0.786
+   },
+   {
+    "word": "spending",
+    "start": 7.825,
+    "end": 8.145,
+    "score": 0.934
+   },
+   {
+    "word": "one",
+    "start": 8.185,
+    "end": 8.285,
+    "score": 0.031
+   },
+   {
+    "word": "hundred",
+    "start": 8.345,
+    "end": 8.685,
+    "score": 0.75
+   },
+   {
+    "word": "eighty",
+    "start": 8.785,
+    "end": 9.006,
+    "score": 0.771
+   },
+   {
+    "word": "thousand",
+    "start": 9.046,
+    "end": 9.406,
+    "score": 0.906
+   },
+   {
+    "word": "dollars",
+    "start": 9.426,
+    "end": 9.666,
+    "score": 0.249
+   },
+   {
+    "word": "on",
+    "start": 9.686,
+    "end": 9.726,
+    "score": 0.0
+   },
+   {
+    "word": "marketing",
+    "start": 9.746,
+    "end": 10.047,
+    "score": 0.649
+   },
+   {
+    "word": "agencies.",
+    "start": 10.107,
+    "end": 10.427,
+    "score": 0.454
+   },
+   {
+    "word": "Last",
+    "start": 10.847,
+    "end": 11.108,
+    "score": 0.831
+   },
+   {
+    "word": "year,",
+    "start": 11.168,
+    "end": 11.408,
+    "score": 0.736
+   },
+   {
+    "word": "I",
+    "start": 11.428,
+    "end": 11.448,
+    "score": 0.0
+   },
+   {
+    "word": "made",
+    "start": 11.668,
+    "end": 11.828,
+    "score": 0.787
+   },
+   {
+    "word": "one",
+    "start": 11.949,
+    "end": 12.069,
+    "score": 0.767
+   },
+   {
+    "word": "dollar.three",
+    "start": 12.109,
+    "end": 12.569,
+    "score": 0.479
+   },
+   {
+    "word": "million",
+    "start": 12.609,
+    "end": 12.91,
+    "score": 0.937
+   },
+   {
+    "word": "to",
+    "start": 12.95,
+    "end": 13.01,
+    "score": 0.372
+   },
+   {
+    "word": "spend",
+    "start": 13.09,
+    "end": 13.35,
+    "score": 0.838
+   },
+   {
+    "word": "sixteen",
+    "start": 13.43,
+    "end": 13.77,
+    "score": 0.78
+   },
+   {
+    "word": "dollars.ninety-nine",
+    "start": 13.79,
+    "end": 14.451,
+    "score": 0.518
+   },
+   {
+    "word": "a",
+    "start": 14.491,
+    "end": 14.531,
+    "score": 0.574
+   },
+   {
+    "word": "month",
+    "start": 14.571,
+    "end": 14.771,
+    "score": 0.919
+   },
+   {
+    "word": "on",
+    "start": 14.851,
+    "end": 14.932,
+    "score": 0.838
+   },
+   {
+    "word": "MegaAI.",
+    "start": 14.992,
+    "end": 15.632,
+    "score": 0.834
+   },
+   {
+    "word": "You",
+    "start": 15.712,
+    "end": 15.812,
+    "score": 0.489
+   },
+   {
+    "word": "do",
+    "start": 15.832,
+    "end": 15.892,
+    "score": 0.255
+   },
+   {
+    "word": "the",
+    "start": 15.933,
+    "end": 16.013,
+    "score": 0.043
+   },
+   {
+    "word": "math.",
+    "start": 16.053,
+    "end": 16.293,
+    "score": 0.697
+   }
+  ]
+ }
+}

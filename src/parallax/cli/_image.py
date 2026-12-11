@@ -23,7 +23,7 @@ def image_generate(
     refs: Optional[List[str]] = typer.Option(None, "--ref", "--reference", metavar="PATH", help="Reference image path (can repeat). Model must support references."),
     out: Optional[str] = typer.Option(None, "--out", "--output", "-o", help="Output path. If it ends with a recognized image extension, written to that exact file. Otherwise treated as output directory."),
 ) -> int:
-    """Generate one image. Spends money; prints the estimated cost first."""
+    """Generate one image. Spends money; prints the estimated cost first. When the output lands inside a project (brief.yaml at or above it), refuses while an asset the brief declares is missing or unreadable."""
     return _run_generate(SimpleNamespace(
         image_command="generate",
         prompt=prompt,
@@ -39,7 +39,7 @@ def image_generate(
 def image_analyze(
     path: str = typer.Argument(..., help="Image file to analyze."),
     question: Optional[str] = typer.Argument(default=None, help="Optional question or instruction. Default: describe the image."),
-    model: str = typer.Option("google/gemini-2.5-flash-preview", "--model", help="Vision model ID or alias."),
+    model: Optional[str] = typer.Option(None, "--model", help="OpenRouter vision model ID. Default: the built-in vision model, named in the cost estimate line."),
 ) -> int:
     """Describe an image with a vision model. Spends money; prints the estimated cost first."""
     return _run_analyze(SimpleNamespace(
@@ -132,6 +132,11 @@ def _run_generate(args) -> int:
     try:
         estimate = resolve(args.model, kind="image").cost_usd + (VISION_CALL_ESTIMATE_USD if refs else 0.0)
         if not is_test_mode():
+            from ..coverage import standalone_refusal
+            dest = out_file.parent if out_file is not None else out_dir
+            if dest is not None and (refusal := standalone_refusal(dest, video=False)):
+                print(refusal, file=sys.stderr)
+                return 1
             print_estimate(f"image generate --model {args.model}", estimate)
         path = generate_image(
             args.prompt,
@@ -160,12 +165,13 @@ def _run_generate(args) -> int:
 
 def _run_analyze(args) -> int:
     from pathlib import Path
-    from ..openrouter import analyze_image
+    from ..openrouter import VISION_MODEL, analyze_image
     from ..preflight import print_estimate
 
+    model = args.model or VISION_MODEL
     try:
-        print_estimate(f"image analyze --model {args.model}", VISION_CALL_ESTIMATE_USD)
-        result = analyze_image(Path(args.path), question=args.question, model=args.model)
+        print_estimate(f"image analyze --model {model}", VISION_CALL_ESTIMATE_USD)
+        result = analyze_image(Path(args.path), question=args.question, model=model)
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

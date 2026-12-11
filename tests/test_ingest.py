@@ -132,12 +132,6 @@ def test_directory_mode_writes_aggregated_index(
     assert stray == [], f"unexpected per-clip JSON in dir: {stray}"
 
 
-def test_visual_flag_raises(clip_dir: Path) -> None:
-    """visual=True is intentionally stubbed until the Gemini path lands."""
-    with pytest.raises(NotImplementedError, match="visual indexing"):
-        ingest(clip_dir, visual=True)
-
-
 def test_empty_directory_raises(tmp_path: Path) -> None:
     """A directory with no recognized clips fails fast with a clear message."""
     empty = tmp_path / "empty"
@@ -152,4 +146,4 @@ def test_words_flow_through_clip_index(single_clip: Path, fake_transcribe: list[
     assert len(result.clips) == 1
     assert isinstance(result.clips[0], ClipIndex)
     assert result.clips[0].words == fake_transcribe
-    assert result.clips[0].visual_tags is None
+    assert result.clips[0].shots is None

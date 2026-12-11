@@ -21,7 +21,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import hashlib
-import re
 import shlex
 from datetime import date
 
@@ -29,6 +28,7 @@ import yaml
 from PIL import Image, ImageOps
 
 from .brief import Brief
+from .ffmpeg_utils import detect_cuts
 from .reference_gates import _arg, open_gates, undeclared_image_refs, undeclared_message
 from .storyboard import render_storyboard, review_storyboard
 
@@ -384,12 +384,6 @@ def _duration(video: Path) -> float:
     except ValueError as exc: raise ValueError("ffprobe could not read video duration") from exc
 
 
-def _cuts(video: Path, threshold: float) -> list[float]:
-    stderr = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(video), "-filter:v", f"select='gt(scene,{threshold})',showinfo", "-f", "null", "-"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False).stderr
-    if "No such file" in stderr: raise ValueError("ffmpeg is required for --from-video; install ffmpeg.")
-    return [float(x) for x in re.findall(r"pts_time:([0-9.]+)", stderr)]
-
-
 def _load_standalone_scenes(path: str | Path) -> dict:
     raw = yaml.safe_load(Path(path).expanduser().read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or not isinstance(raw.get("scenes"), list) or not raw["scenes"]:
@@ -405,7 +399,7 @@ def write_package_from_video(video: str | Path, scenes_path: str | Path, folder:
     """Build an offline package from a finished cut and standalone scene metadata."""
     video_path, root, package = Path(video).expanduser().resolve(), Path(folder).expanduser().resolve(), Path(package_dir).expanduser().resolve()
     if not video_path.is_file(): raise ValueError(f"video not found: {video_path}")
-    data, duration, cuts = _load_standalone_scenes(scenes_path), _duration(video_path), _cuts(video_path, cut_threshold)
+    data, duration, cuts = _load_standalone_scenes(scenes_path), _duration(video_path), detect_cuts(video_path, cut_threshold)
     entries, explicit = data["scenes"], all("start" in s and "end" in s for s in data["scenes"])
     boundaries = [0.0] + cuts + [duration]
     qa: list[dict] = []
