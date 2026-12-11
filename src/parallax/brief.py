@@ -481,18 +481,24 @@ class Brief(BaseModel):
             }
             scenes_out.append(item); cursor += max(.5, len(s.vo_text.split()) / (self.timing.estimate_wps * self.timing.speed))
         return {
-            "aspect": self.aspect,
-            "voice": self.voice,
+            **self._plan_carry_through(stills_only=stills_only),
             **({"voice_prompt": self.voice_prompt} if self.voice_prompt else {}),
-            **({"brand": self.brand} if self.brand else {}),
             "voice_speed": self.voice_speed if "voice_speed" in self.model_fields_set or not self.audio_path else 1.15,
             **({"audio_path": self.audio_path, "audio_supplied": True} if self.audio_path else {}),
-            **({"words_path": self.words_path} if self.words_path else {}),
-            **({"stills_only": True} if stills_only else {}),
-            **({"headline": self.headline} if self.headline else {}),
             **({"pronunciations": self.pronunciations} if self.pronunciations else {}),
             "animate_opening_s": self.animate_opening_s,
             "scenes": scenes_out,
+        }
+
+    def _plan_carry_through(self, *, stills_only: bool) -> dict:
+        """Top-level plan keys every format copies from the brief unchanged."""
+        return {
+            "aspect": self.aspect,
+            "voice": self.voice,
+            **({"brand": self.brand} if self.brand else {}),
+            **({"words_path": self.words_path} if self.words_path else {}),
+            **({"stills_only": True} if stills_only else {}),
+            **({"headline": self.headline} if self.headline else {}),
         }
 
     def music_video_framings(self) -> list[str]:
@@ -539,14 +545,10 @@ class Brief(BaseModel):
             scenes_out.append(item)
         return {
             "format": "music_video",
-            "aspect": self.aspect,
-            "voice": self.voice,
+            **self._plan_carry_through(stills_only=stills_only),
             "voice_speed": 1.0,
             "audio_path": self.song,
             "audio_supplied": True,
-            **({"words_path": self.words_path} if self.words_path else {}),
-            **({"stills_only": True} if stills_only else {}),
-            **({"headline": self.headline} if self.headline else {}),
             **({"captions": "skip"} if self.captions is False else {}),
             "animate_opening_s": 0.0,
             "scenes": scenes_out,
