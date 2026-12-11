@@ -79,7 +79,7 @@ def provider(monkeypatch, tmp_path):
 
     monkeypatch.setattr(openrouter, "generate_image", generate_image)
     monkeypatch.setattr(openrouter, "generate_video", lambda *args, out_dir, **kwargs: _clip("video", out_dir))
-    monkeypatch.setattr(openrouter, "resume_video_job", lambda job_path, out_dir: _clip("resume", out_dir))
+    monkeypatch.setattr(openrouter, "resume_video_job", lambda job_path, out_dir, *, root: _clip("resume", out_dir))
     monkeypatch.setattr(openrouter, "check_credits",
                         lambda **kw: calls.append("credits") or SimpleNamespace(remaining=10.0, total=10.0, used=0.0))
     return calls
@@ -287,7 +287,7 @@ def test_video_animate_inside_a_project_is_gated_but_a_paid_job_still_resumes(tm
     assert "no provider was called" in capsys.readouterr().err
 
     # A job receipt means the provider already accepted (and billed) the call: recovering it is not refused.
-    Path(str(out) + ".job.json").write_text("{}")
+    openrouter.write_job_receipt(Path(str(out) + ".job.json"), {"id": "gen-1", "polling_url": "https://openrouter.ai/api/v1/videos/gen-1", "model": "mid"}, out=out)
     assert cli.main(argv) == 0
     assert provider == ["resume"] and out.is_file()
     Path(str(out) + ".job.json").unlink()

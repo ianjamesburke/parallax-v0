@@ -12,6 +12,7 @@ import select
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ from typing import Any, Sequence
 import yaml
 
 from parallax import runlog, usage
+from parallax.chrome import chrome_launch_args, find_chrome_binary
 from parallax.motion_graphics import BRAND_DEFAULT, CAPTION_TOP, SAFE_X
 from parallax.motion_primitives import (
     BG_VARIANTS,
@@ -160,44 +162,6 @@ def resolve_motion_model(model: str | None = None) -> str:
     if env_model:
         return env_model
     return DEFAULT_MOTION_MODEL
-
-
-def find_chrome_binary() -> str:
-    """Find a working headless Chrome/Chromium executable.
-
-    Checks `PARALLAX_CHROME` env var first, then `google-chrome`, `chromium`,
-    `chromium-browser`, `google-chrome-stable`. Raises RuntimeError if none exist.
-    """
-    env_chrome = os.environ.get("PARALLAX_CHROME", "").strip()
-    if env_chrome:
-        resolved = shutil.which(env_chrome) or (env_chrome if Path(env_chrome).is_file() else None)
-        if resolved:
-            return str(resolved)
-        raise RuntimeError(
-            f"PARALLAX_CHROME={env_chrome!r} does not point to an executable Chrome binary."
-        )
-
-    candidates = (
-        "google-chrome",
-        "chromium",
-        "chromium-browser",
-        "google-chrome-stable",
-        "/usr/bin/google-chrome",
-        "/usr/bin/chromium",
-        "/usr/bin/chromium-browser",
-        "/usr/bin/google-chrome-stable",
-    )
-    for candidate in candidates:
-        found = shutil.which(candidate)
-        if found:
-            return found
-        if candidate.startswith("/") and Path(candidate).is_file() and os.access(candidate, os.X_OK):
-            return candidate
-
-    raise RuntimeError(
-        "No Chrome/Chromium binary found. Set PARALLAX_CHROME or install one of: "
-        "google-chrome, chromium, chromium-browser, google-chrome-stable."
-    )
 
 
 def list_style_presets(styles_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -1389,6 +1353,26 @@ def _cleanup_chrome_stray_dirs(
             continue
 
 
+def _chrome_exit_hint() -> str:
+    """Point at the explicit sandbox opt-out when a sandboxed Chrome dies early."""
+    from .chrome import SANDBOX_HINT, chrome_sandbox_disabled
+    return "" if chrome_sandbox_disabled() else SANDBOX_HINT
+
+
+# Chrome's --remote-debugging-pipe reads descriptor 3 and writes descriptor 4. Popen cannot renumber
+# descriptors, and the parent's own 3 and 4 may be taken or invalid in a child (macOS holds 3 after any
+# network call), so this child moves the two pipe ends onto 3 and 4 itself and then becomes Chrome.
+_CDP_FD_SHIM = """
+import fcntl, os, sys
+passed = [int(fd) for fd in sys.argv[1:3]]
+moved = [fcntl.fcntl(fd, fcntl.F_DUPFD, 5) for fd in passed]
+os.dup2(moved[0], 3)
+os.dup2(moved[1], 4)
+os.closerange(5, max(passed + moved) + 1)
+os.execv(sys.argv[3], sys.argv[3:])
+"""
+
+
 class _CDPPipeSession:
     """Lightweight Chrome DevTools Protocol client over `--remote-debugging-pipe` (fds 3 & 4).
 
@@ -1422,24 +1406,11 @@ class _CDPPipeSession:
             self._c2b_w = c2b_w
             self._b2c_r = b2c_r
 
-            def _setup_child_fds() -> None:
-                assert c2b_r is not None and b2c_w is not None
-                try:
-                    os.setsid()
-                except OSError:
-                    pass
-                # Ensure target fds 3 and 4 do not collide before dup2
-                r_fd = os.dup(c2b_r) if c2b_r in (3, 4) else c2b_r
-                w_fd = os.dup(b2c_w) if b2c_w in (3, 4) else b2c_w
-                os.dup2(r_fd, 3)
-                os.dup2(w_fd, 4)
-                os.set_inheritable(3, True)
-                os.set_inheritable(4, True)
-
-            args = [
+            # Shared builder: sandboxed by default; --no-sandbox only via the
+            # explicit PARALLAX_CHROME_NO_SANDBOX opt-out (warns every launch).
+            args = chrome_launch_args(
                 self.chrome_bin,
                 "--headless=new",
-                "--no-sandbox",
                 "--disable-gpu",
                 "--disable-dev-shm-usage",
                 "--hide-scrollbars",
@@ -1453,14 +1424,14 @@ class _CDPPipeSession:
                 f"--window-size={self.width},{self.height}",
                 "--remote-debugging-pipe",
                 "about:blank",
-            ]
+            )
             self._proc = subprocess.Popen(
-                args,
+                [sys.executable, "-I", "-S", "-c", _CDP_FD_SHIM, str(c2b_r), str(b2c_w), *args],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                pass_fds=(3, 4),
-                preexec_fn=_setup_child_fds,
+                pass_fds=(c2b_r, b2c_w),
+                start_new_session=True,
             )
             os.close(c2b_r)
             c2b_r = None
@@ -1589,7 +1560,10 @@ class _CDPPipeSession:
         if sid:
             payload["sessionId"] = sid
         raw = json.dumps(payload).encode("utf-8") + b"\x00"
-        os.write(self._c2b_w, raw)
+        try:
+            os.write(self._c2b_w, raw)
+        except BrokenPipeError:
+            raise RuntimeError(f"Chrome exited before CDP {method}. {_chrome_exit_hint()}") from None
 
         while True:
             while b"\x00" in self._buf:
@@ -1608,7 +1582,7 @@ class _CDPPipeSession:
                 raise TimeoutError(f"Timed out waiting for CDP response to {method}")
             chunk = os.read(self._b2c_r, 65536)
             if not chunk:
-                raise RuntimeError(f"Chrome closed CDP pipe unexpectedly during {method}")
+                raise RuntimeError(f"Chrome closed CDP pipe unexpectedly during {method}. {_chrome_exit_hint()}")
             self._buf += chunk
 
     def _open_page_once(self, html_path: Path) -> None:
