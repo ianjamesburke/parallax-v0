@@ -1,15 +1,20 @@
 # Parallax
 
-Agentic creative production CLI. A brief goes in, a finished short-form video comes out — stills, voiceover, animated clips, captions, headline, all routed through OpenRouter.
+Agentic creative production CLI. A brief goes in, a finished short-form video comes out — stills, voiceover, animated clips, captions, headline, all routed through OpenRouter. Two formats: **voiceover ads** (a script drives the cut) and **music videos** (a supplied song drives a fast lyric-timed cut with lyric captions; `parallax guide music_video`).
 
 ## For agents (Muse, Claude, Codex, etc.)
+
+First, install or upgrade this repo, then run `parallax guide` (it starts with step 0: pick the format). Not `ianjamesburke/parallax-cli` — that is an old, retired project.
 
 ```sh
 command -v uv || curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 uv tool install --python 3.11 --force "parallax[align] @ git+https://github.com/ianjamesburke/parallax-v0"
 parallax --version
+parallax guide
 ```
+
+For a music video ("here is the song, make the video"): set `format: music_video`, put the song at `P/song.mp3` (and `P/lyrics.txt` if you have the lyrics), then `parallax lyrics --folder P` → `parallax segment --folder P` → map footage per scene (`clip_path` + `clip_in_s`, or `still_path`) → `parallax check --folder P --stage media` → `parallax plan` → `parallax produce`. The song plays untouched at 1.0x, cuts land on lyric lines (~2.5s shots), lyric captions are on. The editor XML package lands in `P/parallax/output/vN/editor/` with the song (`assets/song.mp3`) as the main audio track. Full steps: `parallax guide music_video`.
 
 For a job with supplied footage (numbered `Scene_NN` clips, a script, and a recorded voiceover):
 
@@ -27,19 +32,21 @@ For a script-to-video job, run `parallax guide front_half`, write the brief, and
 
 Before the first review, make the stills with Parallax if OPENROUTER_API_KEY is set. Parallax still generation (`parallax plan --folder P --stills-only`, then `parallax produce --folder P --plan P/parallax/scratch/plan.yaml --stills-only`) needs OPENROUTER_API_KEY and spends money; plan itself is local. Without a key, generate stills with your own image tools before the first review and import them as each scene's still_path. Never stall asking for a key. Name images Scene_NN.jpg or Scene_NN.png and run `parallax assets import --folder P --from STILLS_DIR`. Import copies files to P/parallax/assets/ but does not set still_path. Set each scene's still_path in P/brief.yaml, e.g. still_path: parallax/assets/Scene_01.png. Use the actual filename from import-manifest.json (collisions become Scene_NN_take02 etc.); paths are relative to P. Before the first review, run `parallax storyboard --folder P --text-only --pdf` to render the storyboard PDF with the stills. For Parallax-generated stills, set each brief scene’s still_path to its generated file relative to P; no extra import copy is needed.
 
-Show the storyboard PDF and stills to the requester in chat for review. Do not upload them anywhere unless asked. Stop at storyboard approval, before any animated scene/video generation or other paid video spend.
+Share ONLY the storyboard PDF as one attachment in chat, with a short summary of open flags (references needed, ambiguous takes). Stills go inside the PDF. Do not post individual stills or scene images in chat unless the requester asks. Do not upload them anywhere unless asked. Stop at storyboard approval, before any animated scene/video generation or other paid video spend.
 
 After approval, generate animated scenes with the requester's tool (e.g. Google Flow), or with Parallax if a key is set. Name the clips Scene_NN.mp4 and bring them in with `parallax assets import --folder P --from MEDIA_DIR`; then update the brief and run brief → check → plan → produce via `parallax guide footage_job`, supplying voiceover for the zero-provider-cost footage flow. Follow the footage steps above to watch the MP4, mirror the project folder to Drive, and reply with both links.
 
 ## Start here (agents)
 
-Run `parallax guide` first. It explains the front-half workflow and review boundary.
+1. Install or upgrade: `uv tool install --python 3.11 --force "parallax[align] @ git+https://github.com/ianjamesburke/parallax-v0"`. Not `ianjamesburke/parallax-cli` — that is an old, retired project.
+2. Run `parallax guide` first. Step 0 picks the format (voiceover_ad or music_video); then it explains the front-half workflow and review boundary.
 
 ```sh
 curl -LsSf https://raw.githubusercontent.com/ianjamesburke/parallax-v0/main/install.sh | sh   # install
 parallax guide        # first: author a brief and drive the pipeline
 parallax --help       # every command
 parallax guide footage_job  # produce a project from supplied footage and voiceover
+parallax guide music_video  # cut a music video on a supplied song
 PARALLAX_TEST_MODE=1 parallax produce --folder ./my-project --brief ./my-project/brief.yaml   # free stub run, try this first
 parallax update       # upgrade later
 ```
@@ -101,12 +108,13 @@ These work with no key and no provider calls:
 
 - `parallax storyboard`: storyboard packages, HTML previews, optional PDF.
 - `parallax ingest`: local WhisperX transcription with word timestamps (the first run may download model weights).
+- `parallax analyze`: cut times and spoken words of a finished video (same local transcription; only `--visual` calls a provider).
 - `parallax cut`: script-anchored clip assembly, caption burn, and XML editor export when `--audio`/`--words`, `--plan-only`, `--from-manifest`, or a cached voiceover is used (only uncached TTS synthesis uses `OPENROUTER_API_KEY`).
 - `parallax video ...` local tools: `assemble` clips with voiceover and captions, `ken-burns`, `text-overlay`, `app-screen`, `end-card`, `diagram`, and `motion --from-spec` / `--from-html` re-renders.
-- `parallax export editor`: an xmeml v4 and FCPXML 1.10 timeline, assets, and SRT captions for Premiere, Resolve, and Final Cut.
+- `parallax export editor`: an xmeml v4 and FCPXML 1.10 timeline, assets, and SRT captions for Premiere, Resolve, and Final Cut (`produce` also writes this to `parallax/output/vN/editor/` after every run).
 - `parallax validate`, `plan`, `guide`, and `schema`.
 
-Anything that generates with a provider (`produce`, `image generate`, `video animate`, `audio voiceover`, or `cut` when synthesizing a new TTS voiceover) needs the key, and so does `credits`.
+Anything that calls a provider (`produce`, `image generate`, `video animate`, `audio voiceover`, `analyze --visual`, `ingest --visual`, or `cut` when synthesizing a new TTS voiceover) needs the key, and so does `credits`.
 
 For dry runs of the paid pipeline without spending: `export PARALLAX_TEST_MODE=1` — the pipeline produces stub PNGs / mp4s / mp3s end-to-end with no network calls.
 
@@ -138,7 +146,9 @@ parallax produce --folder ./my-project --plan ./my-project/parallax/scratch/plan
 parallax produce --folder ./my-project --brief ./my-project/brief.yaml
 ```
 
-Paid commands (`produce`, `image generate`, `image analyze`, `video animate`, `audio voiceover`) print their estimated cost before the provider call and then proceed. There is no approval step or budget file; watch the estimate, and set a limit on your OpenRouter key as your own backstop. `PARALLAX_TEST_MODE=1` spends nothing.
+To cut at exact times (for example to match a reference ad), set `start_s` and `end_s` on every scene of a voiceover brief, or on none. Scenes tile the video from 0 and the picture cuts on those times. The narration plays through as one track and is never moved or trimmed: a scene may have an empty `vo_text`, and `produce` stops with the fixes if the narration runs past the last `end_s`. See `parallax guide voiceover_broll` (`cut_times`).
+
+Paid commands (`produce`, `image generate`, `image analyze`, `video animate`, `audio voiceover`, `analyze --visual`, `ingest --visual`) print their estimated cost before the provider call and then proceed. There is no approval step or budget file; watch the estimate, and set a limit on your OpenRouter key as your own backstop. `PARALLAX_TEST_MODE=1` spends nothing.
 
 Iterate by editing `plan.yaml` between runs. Lock approved stills with `still_path:`, audio with `audio_path:` + `words_path:`, animated clips with `clip_path:` — locked assets are reused and only changed scenes regenerate. Per-scene `aspect:` overrides the brief-level value when a single scene needs a different shape.
 
@@ -157,7 +167,18 @@ Index existing footage into a searchable JSON:
 ```sh
 parallax ingest ./clips/                # writes clips/index.json with per-clip word timestamps
 parallax ingest video.mov --estimate    # dry-run cost report
+parallax ingest ./clips/ --visual       # paid: also splits each video clip into shots and describes each one
 ```
+
+Read what a finished video is made of (a reference ad, supplied footage, or a Parallax render):
+
+```sh
+parallax analyze ad.mp4                 # writes ad.analysis.json: source facts, word timestamps, and one entry per shot
+parallax analyze ad.mp4 --visual        # paid: each shot also gets a description, shot size, imagery (live action, 3D animation, 2D illustration, motion graphics, screen recording), on-screen text, has_person, has_brand
+parallax schema analysis                # JSON Schema of the file
+```
+
+The file holds observable facts only. `shots` are split at detected cuts (ffmpeg scene score above 0.25; a flash or dissolve counts as one cut), and each shot's `text` is the words spoken inside it. `--visual` sends one or two frames per shot to a vision model, about $0.001 per shot.
 
 Generate a standalone image or analyze an existing one:
 
@@ -173,7 +194,7 @@ Other commands: `parallax usage`, `parallax credits`, `parallax log <run|latest|
 
 ### Motion graphics styles
 
-`scene_type: motion_graphic` supports a schema-constrained HTML/SVG + GSAP motion-graphics renderer (`src/parallax/motion_primitives.py`) with five built-in style presets (`flat-explainer`, `neo-brutal`, `glass-ui`, `editorial-clinical`, `kinetic-type`) alongside the zero-spend PIL primitives (`app-screen`, `end-card`, `diagram`, `text-overlay`). The LLM (`google/gemini-2.5-flash`) emits a compact JSON `SceneSpec` (`<out>.spec.json`) which Python deterministically compiles into centered, caption-safe `1080x1920` HTML/SVG + GSAP (`#safe-stage` `940x1240` inside `x=70..1010, y=80..1320 < 1344`):
+`scene_type: motion_graphic` supports a schema-constrained HTML/SVG + GSAP motion-graphics renderer (`src/parallax/motion_primitives.py`) with five built-in style presets (`flat-explainer`, `neo-brutal`, `glass-ui`, `editorial-clinical`, `kinetic-type`) alongside the zero-spend PIL primitives (`app-screen`, `end-card`, `diagram`, `text-overlay`). The LLM (`google/gemini-3.8-flash`) emits a compact JSON `SceneSpec` (`<out>.spec.json`) which Python deterministically compiles into centered, caption-safe `1080x1920` HTML/SVG + GSAP (`#safe-stage` `940x1240` inside `x=70..1010, y=80..1320 < 1344`):
 
 ```sh
 parallax video motion --list-styles
@@ -186,7 +207,9 @@ In `brief.yaml` or `plan.yaml`, set `scene_type: motion_graphic` and `motion_sty
 
 ### Editor handoff package (Premiere Pro / DaVinci Resolve / Final Cut Pro)
 
-Export a self-contained, portable folder from any produce run's `manifest.yaml` (defaults to the latest `parallax/output/vN/`):
+Every `parallax produce` run writes this package automatically to `parallax/output/vN/editor/` (the run's own folder), prints its path at the end, and reports it under `editor_export` in `produce --json`. Opt out with `--no-editor-export` (or plan key `editor_export: false`). If the export fails, the MP4 is kept, produce prints a WARNING to stderr and still exits 0 (`editor_export.error` in `--json`).
+
+To re-export by hand, build the same package from any produce run's `manifest.yaml` (defaults to the latest `parallax/output/vN/`):
 
 ```sh
 parallax export editor --folder ./my-project
@@ -196,7 +219,7 @@ parallax export editor --folder ./my-project --music ./bgm.mp3 --music-db -18 --
 Writes `<folder>/editor-handoff/` (override with `--out`):
 - `timeline.xml` — FCP7-style `xmeml` v4 sequence (imports into Premiere Pro and DaVinci Resolve)
 - `timeline.fcpxml` — FCPXML 1.10 sequence (toggle with `--fcpxml/--no-fcpxml`)
-- `assets/` — portable copies of `voiceover.<ext>`, `scene_NN_<kind>.<ext>` (renders Ken Burns MP4s for still scenes by default; pass `--stills-as-is` to keep still images), optional `music.<ext>`, and optional `logo.<ext>`
+- `assets/` — portable copies of the main audio (`voiceover.<ext>`; for music_video runs `song.<ext>`, named "Song" on track A1), `scene_NN_<kind>.<ext>` (renders Ken Burns MP4s for still scenes by default; pass `--stills-as-is` to keep still images), optional `music.<ext>`, and optional `logo.<ext>`
 - `captions/captions.srt` — SubRip subtitle file chunked from `vo_words.json`
 - `reference/` — optional copy of the finished MP4 from the produce run
 - `README.txt` & `handoff.json` — import instructions and machine-readable frame/second manifest
@@ -358,3 +381,23 @@ scene's `refs`. Use references only for the advertised product's own logo,
 packaging, app UI or product photo; a character's own inbox or phone is generic.
 Missing references appear as a non-blocking summary in `parallax check` and on
 the storyboard cover. Run `parallax guide front_half` for an example.
+
+Pre-spend coverage: before a paid provider call, Parallax probes every asset the brief declares.
+That is the song or supplied narration (`song_path`, `audio_path`; ffprobe must read a positive duration),
+each `assets.provided` file (character, product and style references; images must decode),
+each top-level `references` entry, and the `brand` block's `logo`, `logo_on_dark` and `app_screens`.
+A missing or unreadable file stops the run with exit code 1 and no provider call; for a `references` entry
+that means one marked `status: supplied` whose listed path is missing or unreadable. A reference still marked
+`status: missing` blocks paid video for the scenes that cite it in `refs`: `produce` refuses when it would
+animate such a scene, and in-project `video animate`, which names no scene, refuses while any scene cites one.
+It is only a warning, printed before the cost estimate, when the run pays to animate no scene that cites it:
+stills (`produce --stills-only`, `image generate`), an uncited reference, or citing scenes whose clip is locked. To record a
+deliberate no, set `status: waived` and a `waiver_reason` on it; a waiver without a reason is a schema error.
+A brief that mentions an app, product, logo or brand but declares no brand asset also gets a warning. The check runs in `parallax produce` (`--brief`, or
+`--plan` through the plan's `source_brief`) and in `parallax image generate` and `parallax video animate`
+when the output lands inside a project (the nearest folder at or above the output path that holds `brief.yaml`).
+`parallax check --folder P` lists each requirement with its path, probe result, severity and fix
+(`coverage` in `--json`), and `produce --json` carries the same `coverage` object when it refuses.
+Planning, storyboards, `PARALLAX_TEST_MODE=1`, and runs where every scene and the audio are already locked
+are never blocked. A plan with no `source_brief`, or a standalone command writing outside a project, says
+coverage was not checked. `audio voiceover`, `video motion`, `image analyze` and `cut` are not gated.

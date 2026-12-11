@@ -140,7 +140,7 @@ def burn_captions(
     keyed = _expand_animation_keyframes(chunks, fontsize, anim)
     boxes = []
     for c in keyed:
-        layout = layout_caption(c["text"], *resolution, int(c.get("fontsize", fontsize)), style, center_y=caption_y)
+        layout = layout_caption(c["text"], *resolution, int(c.get("fontsize", fontsize)), style, center_y=style.get("center_y", caption_y))
         c.update(layout)
         box, safe = layout["box"], layout["safe"]
         boxes.append({"start": c["start"], "end": c["end"], "text": layout["text"], "fontsize": c.get("fontsize", fontsize),

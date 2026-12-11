@@ -88,10 +88,7 @@ def test_allow_fallback_exhausts_the_full_image_chain(monkeypatch, tmp_path):
     assert len(calls) > 1
 
 
-@pytest.mark.skipif(
-    "OPENROUTER_API_KEY" not in __import__("os").environ,
-    reason="real-mode integration test; set OPENROUTER_API_KEY to enable.",
-)
+@pytest.mark.live
 def test_image_real_mode_round_trip(monkeypatch, tmp_path):
     """End-to-end: hit OpenRouter, get back a real PNG. Uses `draft` alias
     (google/gemini-2.5-flash-image, verified hosted on OpenRouter)."""
@@ -105,6 +102,15 @@ def test_image_real_mode_round_trip(monkeypatch, tmp_path):
     # PNG/JPEG magic-byte check
     head = p.read_bytes()[:4]
     assert head[:4] == b"\x89PNG" or head[:3] == b"\xff\xd8\xff"
+
+
+@pytest.mark.live
+def test_vision_and_motion_models_are_still_listed_on_openrouter():
+    """A retired vision model fails every reference describe, `image analyze` and `analyze --visual`;
+    a retired motion model fails every generated motion graphic."""
+    from parallax.html_motion import DEFAULT_MOTION_MODEL
+    listed = {m["id"] for m in httpx.get(f"{openrouter._BASE}/models", timeout=30.0).json()["data"]}
+    assert {openrouter.VISION_MODEL, DEFAULT_MOTION_MODEL} <= listed
 
 
 def test_video_real_mode_with_bad_key_exhausts_when_only_cheaper_fallback_exists(monkeypatch, tmp_path):

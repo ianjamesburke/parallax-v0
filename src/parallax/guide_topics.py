@@ -14,14 +14,44 @@ def _end_frame_models() -> list[str]:
     return sorted(spec.alias for spec in VIDEO_MODELS.values() if spec.end_frame)
 
 AGENT_DEFAULTS = {
-    "review": "Show the storyboard PDF and stills to the requester in chat for review. Do not upload them anywhere unless asked. Stop at storyboard approval, before any animated scene/video generation or other paid video spend.",
+    "review": "Share ONLY the storyboard PDF as one attachment in chat, with a short summary of open flags (references needed, ambiguous takes). Stills go inside the PDF. Do not post individual stills or scene images in chat unless the requester asks. Do not upload them anywhere unless asked. Stop at storyboard approval, before any animated scene/video generation or other paid video spend.",
     "stills": "Before the first review, make the stills with Parallax if OPENROUTER_API_KEY is set. Parallax still generation (`parallax plan --folder P --stills-only`, then `parallax produce --folder P --plan P/parallax/scratch/plan.yaml --stills-only`) needs OPENROUTER_API_KEY and spends money; plan itself is local. Without a key, generate stills with your own image tools before the first review and import them as each scene's still_path. Never stall asking for a key.",
     "stills_import": "Name images Scene_NN.jpg or Scene_NN.png and run `parallax assets import --folder P --from STILLS_DIR`. Import copies files to P/parallax/assets/ but does not set still_path. Set each scene's still_path in P/brief.yaml, e.g. still_path: parallax/assets/Scene_01.png. Use the actual filename from import-manifest.json (collisions become Scene_NN_take02 etc.); paths are relative to P. Before the first review, run `parallax storyboard --folder P --text-only --pdf` to render the storyboard PDF with the stills. For Parallax-generated stills, set each brief scene’s still_path to its generated file relative to P; no extra import copy is needed.",
     "after_approval": "After approval, generate animated scenes with the requester's tool (e.g. Google Flow), or with Parallax if a key is set. Name the clips Scene_NN.mp4 and bring them in with `parallax assets import --folder P --from MEDIA_DIR`; then update the brief and run brief → check → plan → produce via `parallax guide footage_job`, supplying voiceover for the zero-provider-cost footage flow.",
     "delivery": "After watching the final MP4, use your own Google Drive connection to mirror the whole local Parallax project folder as-is, without restructuring it. Use the requester's named folder, or a new folder named after the concept. Reply with the folder link and the final MP4 link. This final delivery does not upload review materials before approval.",
 }
 
+FORMAT_STEP = {
+    "rule": "Resolve the format before anything else; do not author scenes, stills or clips until brief.yaml sets `format:`. `parallax check --folder P` prints the resolved format and why.",
+    "formats": {
+        "voiceover_ad": {"what": "Narrated ad: a script/voiceover drives the scenes; cuts land on spoken words, or on declared start_s/end_s (`parallax guide voiceover_broll`, cut_times).", "next": "parallax guide front_half (new concept) or parallax guide footage_job (supplied clips + voiceover)"},
+        "music_video": {"what": "A supplied song (sung lyrics or instrumental) drives the cut: ~2.5s shots on the song clock, song untouched at 1.0x, lyric captions.", "next": "parallax guide music_video"},
+    },
+    "inference": "No `format:` in brief.yaml → music_video when a song is supplied (song.*/music.* in the folder, brief song_path, or an audio_path) and nothing needs narration (no script.txt, no scene vo_text); otherwise voiceover_ad. \"Here is the song, make the video\" is music_video. Write the format into brief.yaml explicitly.",
+}
+
+MUSIC_VIDEO = {
+    "summary": "Cut a music video on the song: lyric-timed scenes of ~2.5s (1.2-4.5s, about 17-21 cuts/min), song untouched at 1.0x, lyric captions (2-4 words, white caps, purple highlight on the sung word, ~60% down). Zero provider cost when footage and stills are supplied.",
+    "steps": [
+        "Set format: music_video. Put the song at P/song.mp3, the correct lyrics (one sung line per line) at P/lyrics.txt if you have them, and character sheets under P/references/characters/.",
+        "Run `parallax lyrics --folder P`. It times every sung word locally (no paid API) and writes P/parallax/lyrics.json. Proofread the printed lines: whisper mishears brand names and numbers. Without lyrics.txt, write the corrected text to lyrics.txt and re-run; timings are kept.",
+        "Run `parallax segment --folder P` (default --target 2.5). It writes time-based scenes (scene_id, start_s, end_s, lyric) into brief.yaml and prints the suggested scene count (song seconds / 2.5). Edit timings only by moving a shared boundary: scenes must tile the song with no gaps.",
+        "Storyboard: fill each scene's prompt with ONE concrete visual for its lyric phrase (see storyboard_prompt). Instrumental scenes (no lyric) carry mood, setting or reaction shots.",
+        "Stills: make or import one still per new visual and set still_path (stills get a slow 6% push-in). Review with `parallax storyboard --folder P --text-only --pdf`.",
+        "Animate: generate 8s clips from the approved stills (your tool or Parallax, paid). Reuse each 8s clip for 2-3 scenes at different in-points with clip_path + clip_in_s (e.g. 0, 2.7, 5.3). Footage is never looped or ping-ponged: clip_in_s + scene length must fit in the clip. Avoid the same clip on consecutive scenes.",
+        "Run `parallax check --folder P --stage media` and fix every error (clip_short, song_coverage, too_few_scenes, pacing_too_slow, missing_media).",
+        "Run `parallax plan --folder P`, then `parallax produce --folder P --plan P/parallax/scratch/plan.yaml --aspect 9:16`. With supplied media the estimate is $0.00. `parallax plan --no-captions` or brief captions: false turns lyric captions off.",
+        "Watch the MP4: cuts on lyric lines, captions in sync, duration equals the song.",
+        "Editor handoff: produce also writes P/parallax/output/vN/editor/ (timeline.xml, timeline.fcpxml, captions/captions.srt, assets/, README.txt). The song is the main audio track: assets/song.<ext>, clip named \"Song\". Skip with --no-editor-export.",
+    ],
+    "scene_fields": {"start_s/end_s": "Song-clock seconds from `parallax segment`; contiguous from 0 to the song end.", "lyric": "Sung text for review; captions come from lyrics.json.",
+                     "clip_path + clip_in_s": "Source clip and in-point (seconds) for this shot.", "still_path": "Still with a slow push-in.", "framing": "wide | punch_in (1.25x crop). Unset: adjacent shots from the same source alternate automatically so the cut reads; check warns invisible_cut otherwise.", "vo_text": "Not used: music videos have no narration."},
+    "storyboard_prompt": "For each scene write one frozen, concrete, literal-to-lyric image: who (recurring characters exactly as in the character sheets), where, doing what, shot size and angle. Keep story continuity across scenes. Vary shot size or angle on every cut (wide → close-up → over-the-shoulder → insert). Montage is fine. No ad structure: no hook/proof/CTA beats, no on-screen marketing copy beyond what the lyric says.",
+    "pacing": "Target 2.5s shots; check warns over 4.5s and errors when the average exceeds 4s or there are fewer than 0.6 x the suggested scenes. A 192s song wants about 77 scenes.",
+}
+
 TOPICS: dict[str, dict] = {
+    "music_video": MUSIC_VIDEO,
     "footage_job": {
         "agent_defaults": AGENT_DEFAULTS,
         "summary": "Produce supplied Scene_NN clips, a script and recorded voiceover at zero provider cost.",
@@ -29,10 +59,10 @@ TOPICS: dict[str, dict] = {
     },
     "front_half": {
         "agent_defaults": AGENT_DEFAULTS,
-        "summary": "Create stills and a storyboard PDF together for the first review; approval gates animation and video generation. PDF rendering itself needs no provider calls.",
+        "summary": "Create stills inside a single storyboard PDF for the first review; approval gates animation and video generation. PDF rendering itself needs no provider calls.",
         "template": {"goal": "Describe the story", "references": [{"id": "wellybox_ui", "kind": "app_ui", "description": "WellyBox app UI", "status": "missing", "paths": []}], "script": {"scenes": [{"index": 0, "scene_id": "Scene_01", "vo_text": "Exact narration.", "prompt": "The WellyBox app receipt screen.", "generation_method": "external", "refs": ["wellybox_ui"]}]}},
         "reference_rule": "Only the advertised product's own logo, packaging, app UI or product photo counts. The character's own phone, inbox, laptop and other apps are generic; VO mentioning the brand does not put it on screen. Jim scrolling his own email inbox is generic (no ref); the WellyBox app receipt screen cites wellybox_ui (app_ui). Keep the list short: one entry per real asset, reused across scenes.",
-        "steps": ["Create references/ and storyboard-package/ and author brief.yaml; copy the narration to script.txt if available.", "Declare a short project references list, one entry per real asset, and reuse its id in refs on each scene that shows it. Mark it missing until supplied with paths.", "Put shared art direction once in visual_style; keep each scene prompt specific to that scene.", "Run parallax check --folder PROJECT --json after authoring and resolve open gates.", "Before the first review, make stills following agent_defaults: use Parallax with OPENROUTER_API_KEY (paid), otherwise your own image tools. Import external stills and set each brief scene’s still_path.", "Run parallax storyboard --folder PROJECT --text-only --pdf --json to render the PDF with the stills. Show the PDF and stills in chat to the human for approval BEFORE any animated scene/video generation or other paid video spend. Stop at storyboard approval. Do not upload unless asked.", "After approval, generate animated scenes following agent_defaults; import Scene_NN media with parallax assets import --folder PROJECT --from MEDIA_DIR, then follow parallax guide footage_job.", "Run parallax check --folder PROJECT --stage media --json before handoff; duplicate takes require a decision."],
+        "steps": ["Create references/ and storyboard-package/ and author brief.yaml; copy the narration to script.txt if available.", "Declare a short project references list, one entry per real asset, and reuse its id in refs on each scene that shows it. Mark it missing until supplied with paths: review stills still generate, but paid video for a scene that uses it is refused until the reference is supplied or set to status: waived with a waiver_reason.", "Put shared art direction once in visual_style; keep each scene prompt specific to that scene.", "Run parallax check --folder PROJECT --json after authoring and resolve open gates.", "Before the first review, make stills following agent_defaults: use Parallax with OPENROUTER_API_KEY (paid), otherwise your own image tools. Import external stills and set each brief scene’s still_path.", "Run parallax storyboard --folder PROJECT --text-only --pdf --json to render the PDF with the stills. Share ONLY the storyboard PDF as one attachment in chat, with a short summary of open flags (references needed, ambiguous takes). Stills go inside the PDF. Do not post individual stills or scene images in chat unless the requester asks. Present it to the human for approval BEFORE any animated scene/video generation or other paid video spend. Stop at storyboard approval. Do not upload unless asked.", "After approval, generate animated scenes following agent_defaults; import Scene_NN media with parallax assets import --folder PROJECT --from MEDIA_DIR, then follow parallax guide footage_job.", "Run parallax check --folder PROJECT --stage media --json before handoff; duplicate takes require a decision."],
         "timing": "Estimated at 3 words/s times timing.speed (default 1.0); minimum usable footage is duration plus 1 second. Estimates are not measured audio.",
         "plan": "Plan is optional for text-only review.",
     },
@@ -101,14 +131,14 @@ TOPICS: dict[str, dict] = {
             "folder": "--folder is the project root. Pass an absolute path; paths inside plan.yaml are relative to it.",
             "plan_from_brief": "<folder>/parallax/scratch/plan.yaml (override with `plan --out`). When assets are missing, `plan` writes <folder>/parallax/scratch/questions.yaml instead and exits 1.",
             "generated_assets": "<folder>/parallax/assets/scene_NN_still.png and scene_NN_animated.mp4 (reused by later runs; regenerated takes archive the prior version into <folder>/parallax/assets/versions/scene_NN_still_vK.png).",
-            "run_output": "<folder>/parallax/output/vN/ (N increments each run): <project>-vN-<hash>.mp4, plan.yaml (snapshot of the plan that ran; do not edit), manifest.yaml, cost.json, run.log, audio/.",
+            "run_output": "<folder>/parallax/output/vN/ (N increments each run): <project>-vN-<hash>.mp4, plan.yaml (snapshot of the plan that ran; do not edit), manifest.yaml, cost.json, run.log, audio/, editor/ (editor XML package, see `parallax guide export`).",
         },
         "flow": [
             {"step": "validate", "command": "parallax validate --folder F --brief B", "spends": False, "use": "Catches brief and plan errors before any spend; prints JSON with `errors` and `warnings`."},
             {"step": "plan", "command": "parallax plan --folder F --brief B", "spends": False, "use": "Writes plan.yaml. Inspect and edit it before producing (model picks, locks, caption settings)."},
             {"step": "dry_run", "command": "PARALLAX_TEST_MODE=1 parallax produce --folder F --plan P", "spends": False, "use": "Full pipeline on stub assets with no network; spends nothing."},
             {"step": "produce", "command": "parallax produce --folder F --plan P", "spends": True, "use": "Real run. Prints a pre-flight cost estimate first, then proceeds. Re-running regenerates only unlocked scenes."},
-            {"step": "export", "command": "parallax export editor --folder F", "spends": False, "use": "Export a portable editor handoff folder (Premiere Pro / DaVinci Resolve xmeml v4, FCPXML 1.10, assets, captions.srt, README.txt)."},
+            {"step": "export", "command": "parallax export editor --folder F", "spends": False, "use": "Automatic: every produce run already writes the editor package to parallax/output/vN/editor/. Run this only to re-export (other --out, --music, --logo, an older --version); it writes <folder>/editor-handoff/ by default."},
         ],
         "one_shot": "`parallax produce --folder F --brief B` plans from the brief then produces in one command. Use the two-step form when the plan needs inspection or edits first.",
         "produce_flags": {
@@ -117,6 +147,8 @@ TOPICS: dict[str, dict] = {
             "--resolution WxH": "Writes `resolution` into the plan being run (also on `plan`).",
             "--stills-only": "Generate stills only (writes `stills_only: true` into the plan; also on `plan`); skips voiceover, animation, and assembly.",
             "--debug 1|2|3": "Burn a debug overlay on every scene (1 index, 2 +prompt, 3 +script and motion).",
+            "--no-editor-export": "Skip the editor XML package produce writes to parallax/output/vN/editor/ by default (plan key `editor_export: false` does the same). If the export fails the MP4 is kept, a WARNING goes to stderr and produce still exits 0.",
+            "--json": "Print the result as JSON on stdout (progress goes to stderr): status, run_id, output_dir, final_video, cost_usd, editor_export ({path, files, ...}; {path: null, error} if the export failed; null when skipped).",
         },
         "plan_settings": "Model, caption, headline, and transition settings live in plan.yaml, not brief.yaml. `parallax schema plan` lists every field with its default; unknown or renamed fields are rejected at load.",
         "prerequisites": {
@@ -184,8 +216,8 @@ TOPICS: dict[str, dict] = {
         "summary": "Paid commands print their estimated cost first and then proceed. There is no approval step: watch the printed estimate. The OpenRouter key limit is your own backstop. Catalog prices are estimates.",
         "estimate_before_spending": [
             "`parallax models list` for per-image, per-second, and per-1k-character prices.",
-            "`parallax produce` prints a pre-flight cost table before paid work; locked scenes cost nothing. `image generate`, `image analyze`, `video animate`, and `audio voiceover` print `Estimated cost: ...` to stderr before the provider call.",
-            "`parallax ingest <path> --estimate` reports clip duration and transcription cost without transcribing.",
+            "`parallax produce` prints a pre-flight cost table before paid work; locked scenes cost nothing. `image generate`, `image analyze`, `video animate`, `audio voiceover`, `analyze --visual`, and `ingest --visual` print `Estimated cost: ...` to stderr before the provider call.",
+            "`parallax ingest <path> --estimate` reports clip duration and cost without transcribing; add `--visual` to include the per-shot vision estimate.",
         ],
         "track_actuals": {
             "parallax usage": "Recorded generation spend by model and session.",
@@ -298,14 +330,20 @@ TOPICS: dict[str, dict] = {
             "Transcription can recognize a word whose first phoneme was damaged; exact text matching does not clear audible clicks or clipping.",
             "Pause removal must keep phonetic lead-in; inserted silence cannot recover deleted speech.",
         ],
+        "cut_times": {
+            "use": "To cut at exact times (e.g. to match a reference ad), set start_s and end_s (seconds) on every scene in brief.yaml, or on none. Scenes tile the video from 0: each start_s equals the previous end_s. The picture cuts on those times; `parallax plan` writes them as per-scene duration_s, and storyboard, validate and check show them instead of reading estimates.",
+            "narration": "Narration is one continuous track (every vo_text joined in order). It is never moved, stretched or trimmed to fit a scene, so a line may run across a cut. A scene may have an empty vo_text: a shot with no words of its own, or a cut inside a sentence.",
+            "fit": "If the narration runs more than one frame past the last end_s, produce stops at align with both lengths and the fixes: extend the last scenes, shorten the script, or set the voice_speed it prints. If it ends earlier, the picture holds to the last end_s and the gap is logged.",
+            "move_a_cut": "Edit the shared boundary in brief.yaml (one scene's end_s and the next scene's start_s), then re-run `parallax plan`.",
+        },
         "cuts": [
-            "Narration-driven hard cuts: the incoming scene starts on its first aligned word; the outgoing shot holds through the pause.",
+            "Narration-driven hard cuts (no start_s/end_s in the brief): the incoming scene starts on its first aligned word; the outgoing shot holds through the pause.",
             "Captions keep absolute audio timestamps.",
             "Check the encoded frame before and after representative cuts, including late in the video, to catch accumulated frame rounding.",
             "Explicit duration_s / start_offset_s and overlapping transitions intentionally depart from word-synchronous timing; inspect them before adding a compensating offset.",
         ],
         "captions": {
-            "presets": "caption_style presets: bangers, impact, bebas, anton, clean, karaoke (white caps with a highlight box on the word being spoken; keys highlight_color, highlight_padding, highlight_text_color), soft (lowercase, no box, narrow single line, blurred shadow; keys shadow_blur, shadow_color, shadow_opacity, shadowx/shadowy). Style option `lowercase` (wins over `uppercase`). Unknown preset names are an error; inline dicts may use `base: <preset>`. `parallax cut --caption-style` also takes inline JSON.",
+            "presets": "caption_style presets: bangers, impact, bebas, anton, clean, lyric (music_video default: 2-4 words, white caps, purple box on the sung word, 60% down), karaoke (white caps with a highlight box on the word being spoken; keys highlight_color, highlight_padding, highlight_text_color), soft (lowercase, no box, narrow single line, blurred shadow; keys shadow_blur, shadow_color, shadow_opacity, shadowx/shadowy). Style option `lowercase` (wins over `uppercase`). Unknown preset names are an error; inline dicts may use `base: <preset>`. `parallax cut --caption-style` also takes inline JSON.",
             "fields": "Plan fields caption_style, fontsize, words_per_chunk ('smart' or an integer), caption_shift_s, captions ('skip' disables).",
             "words_per_chunk": "Captions are always one line of 1-2 words, 3 at most, ending at sentence or phrase punctuation. Default 'smart' (also integer 3) takes 1-2 words and allows a 3rd only when at most one of the three is a content word, the rest being small function words (a, the, is, of, to, it, what, here's...): 'Here's what a' / 'Filler is a' yes, 'gel injected into' no (also within three_word_max_letters, default 14). Integer 1 or 2 caps lower; larger values clamp to the style's max_words (default 3). Inline styles may set three_word_rule ('function_words' default | 'letters' | 'any'), max_words, max_lines, three_word_max_letters. A group too wide for one line at the chosen fontsize is split into more groups (never wrapped); only a lone long word shrinks. Inline styles may override max_words / max_lines / three_word_max_letters.",
             "portrait_start": "caption_style {base: anton, y_expr: \"h*64/100-th\"}, fontsize 44. y_expr places the text bottom at 64% of frame height; fontsize is the 1080px-wide baseline and scales with output width.",
@@ -314,12 +352,12 @@ TOPICS: dict[str, dict] = {
         "next": "export",
     },
     "export": {
-        "summary": "Build a self-contained editor handoff package (Premiere Pro / DaVinci Resolve / Final Cut Pro) from a produce run's manifest.yaml.",
+        "summary": "Build a self-contained editor handoff package (Premiere Pro / DaVinci Resolve / Final Cut Pro) from a produce run's manifest.yaml. `parallax produce` does this automatically after every render, into parallax/output/vN/editor/ (opt out with --no-editor-export); `export editor` re-exports by hand, by default into <folder>/editor-handoff/.",
         "command": "parallax export editor --folder <project> [--version N] [--manifest PATH] [--out DIR] [--music FILE] [--music-db -18] [--logo FILE] [--brand brand.yaml] [--fps 30] [--fcpxml/--no-fcpxml] [--render-stills/--stills-as-is] [--json]",
         "outputs": {
             "timeline.xml": "FCP7-style XML (xmeml v4) for Premiere Pro, DaVinci Resolve, and Final Cut Pro 7.",
             "timeline.fcpxml": "FCPXML 1.10 for Final Cut Pro X and DaVinci Resolve (omit with --no-fcpxml).",
-            "assets/": "Portable copies of voiceover, scene clips/stills (Ken Burns MP4s when --render-stills), optional music, and optional brand logo.",
+            "assets/": "Portable copies of the main audio (voiceover.<ext>; for music_video runs song.<ext>, labelled \"Song\" on track A1), scene clips/stills (Ken Burns MP4s when --render-stills), optional music, and optional brand logo.",
             "captions/captions.srt": "Word-aligned SubRip subtitle track built via the caption chunker.",
             "reference/": "Optional copy of the finished MP4 from the output directory.",
             "README.txt": "Import steps for Premiere Pro, DaVinci Resolve, Final Cut Pro, and CapCut.",

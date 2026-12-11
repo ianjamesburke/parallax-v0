@@ -38,7 +38,8 @@ def _mock_whisperx(word_segments: list[dict]) -> MagicMock:
     """Return a mock whisperx module that produces the given word_segments."""
     mock_wx = MagicMock()
     mock_model = MagicMock()
-    mock_model.transcribe.return_value = {"segments": [], "language": "en"}
+    text = " ".join(w["word"] for w in word_segments)
+    mock_model.transcribe.return_value = {"segments": [{"text": text, "start": 0.0, "end": 2.0}], "language": "en"}
     mock_wx.load_model.return_value = mock_model
     mock_wx.load_audio.return_value = MagicMock()
     mock_wx.load_align_model.return_value = (MagicMock(), MagicMock())
@@ -139,6 +140,25 @@ class TestWhisperBackendWhisperX:
             words = wb_mod.transcribe_wav(str(wav))
         assert len(words) == 1
         assert words[0]["word"] == "ok"
+
+
+def test_numerals_are_aligned_as_spoken_and_keep_their_written_form(tmp_path: Path) -> None:
+    """Replays the real aligner (recorded 2026-12-10) on a real 16 s whisper segment with four numerals.
+
+    Given the text as transcribed it ends "math." at 11.07 s; the word is spoken at 16.05 s.
+    """
+    recorded = json.loads((Path(__file__).parent / "fixtures" / "whisperx_numerals_segment.json").read_text())
+    replies = recorded["align_word_segments_by_text"]
+    mock_wx = _mock_whisperx([])
+    mock_wx.load_model.return_value.transcribe.return_value = {"segments": [recorded["whisper_segment"]], "language": "en"}
+    mock_wx.align.side_effect = lambda segments, *args, **kwargs: {"word_segments": replies[segments[0]["text"]]}
+    with patch.object(wb_mod, "_whisperx", mock_wx):
+        words = wb_mod.transcribe_wav(str(_make_wav(tmp_path)))
+    assert " ".join(w["word"] for w in words) == recorded["whisper_segment"]["text"].strip()
+    timed = {w["word"]: (w["start"], w["end"]) for w in words}
+    assert timed["$500,000"] == (6.263, 7.284)  # "five" starts, "dollars" ends
+    assert timed["$16.99"] == (13.43, 14.451)
+    assert timed["math."] == (16.053, 16.293)
 
 
 class TestForcedAlignDelegation:

@@ -6,14 +6,15 @@ from typing import Optional
 import typer
 
 from .. import __version__
-from . import _audio, _cut, _export, _guide, _image, _log, _meta, _models, _produce, _reference, _schema, _validate, _video
+from . import _audio, _cut, _export, _guide, _image, _log, _meta, _models, _music, _produce, _reference, _schema, _validate, _video
 
 
 app = typer.Typer(
     name="parallax",
     help=("Agentic creative production CLI.\n\n"
           "For supplied footage, follow brief → assets import → check → plan → produce (see `parallax guide footage_job`). `parallax cut` is a quick loose-clips tool.\n\n"
-          "Agents: start with `parallax guide` (workflow map + topics). "
+          "Music video from a song: `parallax guide music_video` (lyrics → segment → check → plan → produce).\n\n"
+          "Agents: start with `parallax guide` (step 0: pick the format, then the workflow map + topics). "
           "Single shot with start/end frames: `parallax guide single_shot`. "
           "Character design first: `parallax guide character_first`."),
     no_args_is_help=True,
@@ -87,8 +88,17 @@ def check_project(folder: str = typer.Option(..., "--folder"), stage: str = type
     if as_json:
         typer.echo(json.dumps(result, indent=2))
     else:
+        from ..music_video import format_line
+        typer.echo(format_line(result["format"]))
+        if result.get("pacing"):
+            p = result["pacing"]
+            typer.echo(f"pacing: {p['scene_count']} scenes (suggested {p['suggested_scene_count']}), {p['cuts_per_min']:.1f} cuts/min, "
+                       f"mean {p['mean_s']:.2f}s, median {p['median_s']:.2f}s, min {p['min_s']:.2f}s, max {p['max_s']:.2f}s")
         for f in result["findings"]:
-            typer.echo(f"{f['severity'].upper()} [{f['id']}]: {f['message']}\n  Fix: {f['fix']}")
+            typer.echo(f"{f['severity'].upper()} [{f['id']}]: {f['message']}" + (f"\n  Fix: {f['fix']}" if f['fix'] else ""))
+        if result["coverage"]:
+            from ..coverage import format_report
+            typer.echo(format_report(result["coverage"]))
         typer.echo(f"Project check: {result['status']}.")
     if result["exit_code"]: raise typer.Exit(code=result["exit_code"])
 
@@ -101,6 +111,7 @@ _meta.register_meta(app)
 _schema.register_schema(app)
 _validate.register_validate(app)
 _guide.register_guide(app)
+_music.register_music(app)
 
 
 def main(argv: list[str] | None = None) -> int:

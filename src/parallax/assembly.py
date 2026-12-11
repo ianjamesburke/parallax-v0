@@ -182,7 +182,7 @@ def align_scenes_obj(scenes: list[dict], words_payload: list[dict] | dict) -> li
                    When `total_duration_s` is supplied the final scene is
                    extended to that value so the assembled video matches the
                    audio length exactly — without it, trailing silence past
-                   the last word is lost on mux (`-shortest` trims audio).
+                   the last word plays on after the picture ends.
 
     Invariants enforced on output:
       - scenes[0].start_s == 0          (covers any leading silence)
@@ -227,6 +227,10 @@ def align_scenes_obj(scenes: list[dict], words_payload: list[dict] | dict) -> li
 
     # Approximate avg word duration for short-scene warning.
     avg_word_dur = (float(words[-1]["end"]) / len(words)) if words else 1.0
+
+    # Every scene pinned: the cuts are declared, not found in the words, so a pin says nothing
+    # about which words a scene owns and must not move the word search.
+    declared = all(s.get("duration_s") is not None for s in scenes)
 
     cursor = 0
     for scene, window_cap in zip(scenes, window_caps):
@@ -299,7 +303,7 @@ def align_scenes_obj(scenes: list[dict], words_payload: list[dict] | dict) -> li
         # cursor to the first word at/after the pinned end so the next scene's
         # word search starts at the correct audio position.
         pinned_dur = scene.get("duration_s")
-        if pinned_dur is not None:
+        if pinned_dur is not None and not declared:
             pinned_end_s = word_start_s + float(pinned_dur)
             new_cursor = len(words)
             for j in range(end_idx + 1, len(words)):
@@ -645,7 +649,8 @@ def ken_burns_assemble(
                     trim_cmd += ["-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-an", trimmed_path]
                     run_ffmpeg(trim_cmd, check=True)
                     pre_animated = trimmed_path
-                vf = _zoom_filter(zoom_dir, zoom_amount, dur, w, h)
+                punch = float(scene.get("punch_in") or 1.0)
+                vf = _punch_filter(punch, w, h) if punch > 1.0 else _zoom_filter(zoom_dir, zoom_amount, dur, w, h)
                 probe = run_ffmpeg(
                     ["ffprobe", "-v", "error", "-show_entries", "format=duration",
                      "-of", "default=noprint_wrappers=1:nokey=1", pre_animated],
@@ -653,7 +658,19 @@ def ken_burns_assemble(
                 )
                 clip_dur = float(probe.stdout.strip() or "0")
                 src = pre_animated
-                if 0 < clip_dur < dur:
+                loop_args = ["-stream_loop", "-1"]
+                if scene.get("no_loop") and 0 < clip_dur < dur - 1.0 / _ASSEMBLY_FPS:
+                    # music_video never loops or ping-pongs footage. Last resort: hold the
+                    # final frame (parallax check reports this as an error beforehand).
+                    log.warning("Scene %s: clip has %.2fs after its in-point but the scene is %.2fs; holding the last frame",
+                                scene.get("index", i), clip_dur, dur)
+                    print(f"  [WARNING] scene {scene.get('index', i)}: clip too short ({clip_dur:.2f}s < {dur:.2f}s); holding last frame", flush=True)
+                    vf = f"{vf},tpad=stop_mode=clone:stop_duration={dur:.3f}"
+                    loop_args = []
+                elif scene.get("no_loop"):
+                    loop_args = []
+                    vf = f"{vf},tpad=stop_mode=clone:stop_duration=0.1"
+                elif 0 < clip_dur < dur:
                     # Clip is shorter than scene — build ping-pong (fwd+rev) so the
                     # loop seam is a smooth reverse rather than a jump cut.
                     pp_path = str(Path(tmp_dir) / f"pingpong_{i:04d}.mp4")
@@ -670,7 +687,7 @@ def ken_burns_assemble(
                     src = pp_path
                 run_ffmpeg(
                     [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                     "-stream_loop", "-1", "-i", src,
+                     *loop_args, "-i", src,
                      "-vf", vf,
                      "-frames:v", str(target_frames),
                      "-an", "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
@@ -683,7 +700,8 @@ def ken_burns_assemble(
                     log.warning("Scene %d: still not found at %r, skipping", i, still)
                     continue
                 _make_kb_clip(still, dur, clip_out, resolution=resolution, scene_index=i,
-                              zoom_direction=zoom_dir, zoom_amount=zoom_amount)
+                              zoom_direction=zoom_dir, zoom_amount=zoom_amount,
+                              base_zoom=float(scene.get("punch_in") or 1.0))
 
             if debug_level > 0:
                 dbg_out = str(Path(tmp_dir) / f"dbg_{i:04d}.mp4")
@@ -819,6 +837,14 @@ def _zoom_filter(
     )
 
 
+def _punch_filter(zoom: float, w: str, h: str, fps: int = 30) -> str:
+    """Static punch-in: fill the frame, scale up by `zoom`, crop slightly above center (faces)."""
+    wi, hi = int(w), int(h)
+    return (f"scale={wi}:{hi}:force_original_aspect_ratio=increase:flags=lanczos,crop={wi}:{hi},"
+            f"scale={round(wi * zoom / 2) * 2}:{round(hi * zoom / 2) * 2}:flags=lanczos,"
+            f"crop={wi}:{hi}:(iw-{wi})/2:(ih-{hi})*0.35,fps={fps}")
+
+
 def _make_kb_clip(
     image_path: str,
     duration: float,
@@ -827,8 +853,11 @@ def _make_kb_clip(
     scene_index: int = 0,
     zoom_direction: str | None = None,
     zoom_amount: float | None = None,
+    base_zoom: float = 1.0,
 ) -> None:
-    """Pillow-based Ken Burns with float-precision crop (no zoompan jitter)."""
+    """Pillow-based Ken Burns with float-precision crop (no zoompan jitter).
+
+    base_zoom > 1 starts from a punched-in framing (the push-in still runs on top)."""
     from PIL import Image  # type: ignore[import]
 
     out_w, out_h = parse_resolution(resolution)
@@ -867,6 +896,7 @@ def _make_kb_clip(
         start_zoom, end_zoom = 1.0, end_z
     else:
         start_zoom, end_zoom, pan_x, pan_y = motions[scene_index % len(motions)]
+    start_zoom, end_zoom = start_zoom * base_zoom, end_zoom * base_zoom
 
     src_w, src_h = round(out_w * 1.5), round(out_h * 1.5)
     img = Image.open(image_path).convert("RGB")

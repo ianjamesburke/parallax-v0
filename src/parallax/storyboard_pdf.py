@@ -2,7 +2,8 @@
 from pathlib import Path
 
 from fpdf import FPDF
-from .references import summary
+from .references import summary, scene_reference_flag
+from .storyboard import scene_type_label, spoken_label, spoken_text
 
 
 def render_builtin_pdf(brief, assets: Path, review: dict, output: Path, project_name: str) -> None:
@@ -38,11 +39,11 @@ def render_builtin_pdf(brief, assets: Path, review: dict, output: Path, project_
         if brief.visual_style:
             block("Shared visual style", 11, True, 1)
             block(brief.visual_style, 9, gap=3)
-        if flags := summary(brief):
+        if flags := summary(brief) or "References needed: none":
             block(flags, 9, gap=4, color=(90, 95, 102))
         block("Scene overview", 11, True, 2)
         widths = [18, 72, 85, 36, 23, 19]
-        columns = ["Scene", "Narration", "Generation prompt", "Interval", "Duration", "Min usable"]
+        columns = ["Scene", spoken_label(brief), "Generation prompt", "Interval", "Duration", "Min usable"]
         def row(values, header=False):
             nonlocal y
             size = (8 if header else 7.5) * scale
@@ -59,14 +60,13 @@ def render_builtin_pdf(brief, assets: Path, review: dict, output: Path, project_
         for scene, timing in zip(brief.script.scenes, review["timeline"]):
             start, end = float(timing["start_s"]), float(timing["end_s"])
             shorten = lambda s: (s[:72].rstrip() + "…") if len(s) > 73 else s
-            row([scene.scene_id.replace('_', ' '), shorten(' '.join(scene.vo_text.split())), shorten(' '.join(scene.prompt.split())), f"{start:.1f} – {end:.1f} s", f"{end-start:.1f} s", f"{end-start+brief.timing.handle_s:.1f} s"])
+            row([scene.scene_id.replace('_', ' '), shorten(' '.join(spoken_text(brief, scene).split())), shorten(' '.join(scene.prompt.split())), f"{start:.1f} – {end:.1f} s", f"{end-start:.1f} s", f"{end-start+brief.timing.handle_s:.1f} s"])
         return y
     scale = 1.0
     while cover(scale) > 202 and scale > .1:
         scale *= .95
     cover(scale, True)
 
-    labels = {r.id: r.description for r in brief.references}
     for scene, timing in zip(brief.script.scenes, review["timeline"]):
         pdf.add_page()
         scene_name = scene.scene_id.replace("_", " ")
@@ -85,14 +85,14 @@ def render_builtin_pdf(brief, assets: Path, review: dict, output: Path, project_
         else:
             text(fx + 2, fy + fh / 2 - 3, fw - 4, f"{scene_name} · no image yet", 8, color=(105, 110, 115))
         start, end = float(timing["start_s"]), float(timing["end_s"])
-        items = [(scene_name, 22, True, False), (f"“{scene.vo_text}”", 15, False, False)]
+        items = [(scene_name, 22, True, False), (f"“{spoken_text(brief, scene)}”", 15, False, False)]
         if scene.storyboard_treatment and scene.storyboard_treatment != scene.prompt:
             items += [("Description", 9, True, True), (scene.storyboard_treatment, 10, False, False)]
         items += [("Generation prompt", 9, True, True), (scene.prompt, 10, False, False),
                   ("Timing", 9, True, True), (f"{start:.1f} – {end:.1f} s · {end-start:.1f} s · minimum usable {end-start+brief.timing.handle_s:.1f} s", 10, False, False),
                   ("Shot / purpose", 9, True, True), (' / '.join(filter(None, (scene.shot_type, scene.purpose))) or '—', 10, False, False)]
-        refs = ', '.join(labels[r] for r in scene.refs if r in labels)
-        if refs: items.append((f"Refs: {refs}", 9, False, False))
+        items += [("Scene type", 9, True, True), (scene_type_label(scene), 10, False, False),
+                  ("Brand reference", 9, True, True), (scene_reference_flag(brief, scene), 9, False, False)]
         if scene.on_screen_text: items += [("On-screen text", 9, True, True), (scene.on_screen_text, 10, False, False)]
         scale = 1.0
         def content_height(s):

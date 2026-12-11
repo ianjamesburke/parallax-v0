@@ -37,6 +37,35 @@ _FORBIDDEN_TOP_DIRS = frozenset({
 })
 
 
+def _is_run_editor_dir(folder_resolved: Path, out_resolved: Path) -> bool:
+    """True for `<folder>/parallax/output/vN/editor`, the per-run package location."""
+    return (
+        out_resolved.name == "editor"
+        and re.fullmatch(r"v\d+", out_resolved.parent.name) is not None
+        and out_resolved.parent.parent == folder_resolved / "parallax" / "output"
+    )
+
+
+def run_editor_dir(output_dir: str | Path) -> Path:
+    """Where produce writes a run's editor package: `<run output dir>/editor`."""
+    return Path(output_dir) / "editor"
+
+
+def _manifest_format(manifest: dict[str, Any], manifest_dir: Path) -> str:
+    """The run's format: manifest `format`, else the sibling plan.yaml's, else voiceover_ad."""
+    fmt = manifest.get("format")
+    if not fmt:
+        plan_file = manifest_dir / "plan.yaml"
+        if plan_file.is_file():
+            try:
+                plan_data = yaml.safe_load(plan_file.read_text(encoding="utf-8")) or {}
+                if isinstance(plan_data, dict):
+                    fmt = plan_data.get("format") or ("music_video" if plan_data.get("song_path") else None)
+            except (OSError, yaml.YAMLError):
+                fmt = None
+    return str(fmt or "voiceover_ad")
+
+
 def _validate_safe_out_dir(folder_path: Path, out_path: Path) -> None:
     """Refuse unsafe output directories that could clobber the project or system."""
     folder_resolved = folder_path.resolve()
@@ -59,7 +88,9 @@ def _validate_safe_out_dir(folder_path: Path, out_path: Path) -> None:
             f"Refusing out_dir in system directory: {out_resolved}"
         )
     parallax_dir = folder_resolved / "parallax"
-    if out_resolved == parallax_dir or out_resolved.is_relative_to(parallax_dir):
+    if _is_run_editor_dir(folder_resolved, out_resolved):
+        pass  # <folder>/parallax/output/vN/editor: the package produce writes by default
+    elif out_resolved == parallax_dir or out_resolved.is_relative_to(parallax_dir):
         raise ValueError(
             f"Refusing out_dir inside project parallax state directory: {out_resolved}"
         )
@@ -534,6 +565,8 @@ def _add_rate_el(parent: ET.Element, fps: int) -> ET.Element:
 def _build_xmeml(
     *,
     project_name: str,
+    vo_label: str | None = None,
+    vo_id: str = "voiceover",
     fps: int,
     width: int,
     height: int,
@@ -634,13 +667,13 @@ def _build_xmeml(
     ET.SubElement(a_sc, "depth").text = "16"
     ET.SubElement(a_sc, "samplerate").text = str(vo_samplerate)
 
-    # Track A1: Voiceover
+    # Track A1: main audio (voiceover, or the song for music_video)
     a1_track = ET.SubElement(audio, "track")
     ET.SubElement(a1_track, "enabled").text = "TRUE"
     ET.SubElement(a1_track, "locked").text = "FALSE"
     a1_clip = ET.SubElement(a1_track, "clipitem", {"id": "clipitem-a1-1"})
     vo_name = Path(vo_rel_path).name
-    ET.SubElement(a1_clip, "name").text = vo_name
+    ET.SubElement(a1_clip, "name").text = vo_label or vo_name
     ET.SubElement(a1_clip, "enabled").text = "TRUE"
     ET.SubElement(a1_clip, "duration").text = str(vo_frames)
     _add_rate_el(a1_clip, fps)
@@ -649,7 +682,7 @@ def _build_xmeml(
     ET.SubElement(a1_clip, "in").text = "0"
     ET.SubElement(a1_clip, "out").text = str(vo_frames)
 
-    vo_file = ET.SubElement(a1_clip, "file", {"id": "file-voiceover"})
+    vo_file = ET.SubElement(a1_clip, "file", {"id": f"file-{vo_id}"})
     ET.SubElement(vo_file, "name").text = vo_name
     ET.SubElement(vo_file, "pathurl").text = vo_rel_path
     _add_rate_el(vo_file, fps)
@@ -720,6 +753,8 @@ def _build_xmeml(
 def _build_fcpxml(
     *,
     project_name: str,
+    vo_label: str | None = None,
+    vo_id: str = "voiceover",
     fps: int,
     width: int,
     height: int,
@@ -774,8 +809,8 @@ def _build_fcpxml(
         resources,
         "asset",
         {
-            "id": "r_voiceover",
-            "name": vo_name,
+            "id": f"r_{vo_id}",
+            "name": vo_label or vo_name,
             "src": vo_rel_path,
             "start": "0s",
             "duration": f"{vo_frames}/{fps}s",
@@ -847,13 +882,13 @@ def _build_fcpxml(
                 clip_el,
                 "asset-clip",
                 {
-                    "name": vo_name,
-                    "ref": "r_voiceover",
+                    "name": vo_label or vo_name,
+                    "ref": f"r_{vo_id}",
                     "lane": "-1",
                     "offset": f"0/{fps}s",
                     "start": "0s",
                     "duration": f"{vo_frames}/{fps}s",
-                    "audioRole": "dialogue",
+                    "audioRole": "music" if vo_id == "song" else "dialogue",
                 },
             )
             if music_rel_path is not None:
@@ -891,6 +926,8 @@ def _build_readme(
     music_db: float,
     has_logo: bool,
     reference_rel: str | None,
+    main_audio_rel: str = "assets/voiceover.*",
+    is_song: bool = False,
 ) -> str:
     """Build human-readable README.txt with editor import instructions."""
     linear_gain = 10.0 ** (float(music_db) / 20.0)
@@ -910,7 +947,9 @@ def _build_readme(
             "  timeline.fcpxml       FCPXML 1.10 for Final Cut Pro X and DaVinci Resolve"
         )
     lines.extend([
-        "  assets/               Portable copies of voiceover, scene clips/stills"
+        "  assets/               Portable copies of "
+        + ("the song" if is_song else "voiceover")
+        + ", scene clips/stills"
         + (", background music" if has_music else "")
         + (", and brand logo" if has_logo else ""),
     ])
@@ -952,13 +991,17 @@ def _build_readme(
         "5. CapCut:",
         "   - CapCut does NOT import XML or FCPXML timelines.",
         "   - Instead, drag the loose scene files from assets/ in order (scene_NN_* names",
-        "     are sorted in timeline order), drop assets/voiceover.* on the audio track,",
+        f"     are sorted in timeline order), drop {main_audio_rel} on the audio track,",
         "     import captions/captions.srt for captions, and see handoff.json for exact",
         "     scene start/end times.",
         "",
         "AUDIO & MUSIC NOTES",
         "-------------------",
-        "  - Track A1: Voiceover (0 dB unity gain).",
+        (
+            f"  - Track A1: Song ({main_audio_rel}, 0 dB unity gain, untouched at 1.0x)."
+            if is_song
+            else "  - Track A1: Voiceover (0 dB unity gain)."
+        ),
     ])
     if has_music:
         lines.append(
@@ -1073,7 +1116,7 @@ def validate_editor_package(out_dir: str | Path) -> list[str]:
     else:
         a1_clips = a_tracks[0].findall("clipitem")
         if not a1_clips:
-            problems.append("Audio track A1 (voiceover) has no <clipitem>")
+            problems.append("Audio track A1 (voiceover/song) has no <clipitem>")
 
     # Validate timeline.fcpxml if present
     fcpxml_path = out_path / "timeline.fcpxml"
@@ -1195,9 +1238,13 @@ def export_editor_package(
 
     written_files: list[str] = []
 
-    # Copy voiceover
+    # Copy the main audio: the voiceover, or for music_video the song (named song.<ext>, labelled "Song")
+    run_format = _manifest_format(manifest, manifest_dir)
+    is_song = run_format == "music_video"
+    vo_id = "song" if is_song else "voiceover"
+    vo_label = "Song" if is_song else None
     vo_ext = audio_src.suffix.lower() or ".mp3"
-    vo_rel = f"assets/voiceover{vo_ext}"
+    vo_rel = f"assets/{vo_id}{vo_ext}"
     shutil.copy2(audio_src, out_path / vo_rel)
     written_files.append(vo_rel)
 
@@ -1386,6 +1433,8 @@ def export_editor_package(
     # Write timeline.xml (xmeml v4)
     xmeml_str = _build_xmeml(
         project_name=project_name,
+        vo_label=vo_label,
+        vo_id=vo_id,
         fps=fps,
         width=width,
         height=height,
@@ -1408,6 +1457,8 @@ def export_editor_package(
     if fcpxml:
         fcpxml_str = _build_fcpxml(
             project_name=project_name,
+            vo_label=vo_label,
+            vo_id=vo_id,
             fps=fps,
             width=width,
             height=height,
@@ -1439,6 +1490,8 @@ def export_editor_package(
         music_db=music_db,
         has_logo=has_logo,
         reference_rel=reference_rel,
+        main_audio_rel=vo_rel,
+        is_song=is_song,
     )
     (out_path / "README.txt").write_text(readme_text, encoding="utf-8")
     written_files.append("README.txt")
@@ -1447,6 +1500,8 @@ def export_editor_package(
     handoff_payload: dict[str, Any] = {
         "project": project_name,
         "version": manifest.get("version", version or 1),
+        "format": run_format,
+        "main_audio": {"label": vo_label or "Voiceover", "path": vo_rel},
         "resolution": resolution,
         "width": width,
         "height": height,

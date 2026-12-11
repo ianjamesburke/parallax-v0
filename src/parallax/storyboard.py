@@ -15,6 +15,7 @@ import re
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .brief import Brief, ProvidedAsset
+from .references import summary, scene_reference_flag
 from .reference_gates import EDITORIAL, EXTERNAL_METHODS, _referenced, open_gates
 from .pacing import estimate_timeline, review_opening_pacing
 
@@ -175,10 +176,21 @@ def _variety_warnings(brief: Brief) -> list[dict]:
     return warnings
 
 
+def spoken_text(brief: Brief, scene) -> str:
+    """What the audience hears during a scene: narration, or the lyric in a music video."""
+    if brief.resolved_format == "music_video":
+        return scene.lyric or "[instrumental]"
+    return scene.vo_text
+
+
+def spoken_label(brief: Brief) -> str:
+    return "Lyric" if brief.resolved_format == "music_video" else "Narration"
+
+
 SAFE_LINE_CHARS = 18  # longest on_screen_text line judged safe at 9:16 title size; a heuristic, not a measured layout
 
 
-def _scene_layout_and_composition_advisories(scene) -> list[dict]:
+def _scene_layout_and_composition_advisories(scene, music_video: bool = False) -> list[dict]:
     """Catch likely overflow and multi-frame still directions before image work.
 
     Conservative: it identifies directions a reviewer must resolve by choosing one
@@ -201,7 +213,9 @@ def _scene_layout_and_composition_advisories(scene) -> list[dict]:
     if scene.resolved_scene_type == "motion_graphic":
         return advisories
     direction = f"{scene.prompt} {scene.motion_prompt or ''}"
-    compound_matches = list(re.finditer(r"\b(?:diptych|split[ -]?screen|before[ /-]after|montage|collage)\b", direction, re.IGNORECASE))
+    # Montage and collage are ordinary music-video language; only flag them for ads.
+    terms = r"diptych|split[ -]?screen|before[ /-]after" + ("" if music_video else "|montage|collage")
+    compound_matches = list(re.finditer(rf"\b(?:{terms})\b", direction, re.IGNORECASE))
     compound = any(
         not re.search(r"\b(?:no|without|avoid|not|never)\b[^.;\n]*$", direction[max(0, m.start() - 60):m.start()], re.IGNORECASE)
         for m in compound_matches
@@ -214,7 +228,7 @@ def _scene_layout_and_composition_advisories(scene) -> list[dict]:
             "remedies": [
                 {"id": "representative_frame", "how": "Rewrite prompt as one composition, e.g. the single most telling moment. Narration is unchanged."},
                 {"id": "split_scenes", "how": "Replace the scene with several scenes, each with one composition. Distribute the original vo_text across them in order at word boundaries; "
-                                               "the concatenated vo_text must equal the original narration exactly. A beat with no narration cannot be its own brief scene: vo_text is a required string, an empty one is accepted by the schema but alignment gives it about 0.05s, and BriefScene has no duration field (plan.yaml can pin duration_s after planning, by hand).",
+                                               "the concatenated vo_text must equal the original narration exactly. A beat with no narration can be its own scene only when the brief declares cut times: start_s/end_s on every scene, with that scene's vo_text empty (`parallax guide voiceover_broll`, cut_times). Without cut times, alignment gives an empty vo_text about 0.05s.",
                  "narration": "distribute_verbatim"},
                 {"id": "motion_graphic", "how": "Set scene_type: motion_graphic and supply a locally rendered clip_path before production. No AI generation is used; the panel layout itself is not defined by Parallax."},
             ],
@@ -251,6 +265,14 @@ def _resolve_timeline(brief: Brief, timeline: list[dict] | None) -> tuple[list[d
     return timeline, "supplied aligned timeline"
 
 
+def _music_pacing(timeline: list[dict]) -> dict:
+    """music_video: whole-song pacing instead of the social-ad opening heuristic."""
+    from .pacing import review_full_pacing
+    report = review_full_pacing(timeline)
+    how = "Move shared start_s/end_s boundaries or re-run `parallax segment`; target ~2.5s shots."
+    return {**report, "warnings": [{**w, "remedies": [{"id": "resegment", "how": how}]} for w in report["warnings"]]}
+
+
 def _pacing_with_lock(pacing: dict, narration_locked: bool) -> dict:
     """Mark each warning with whether the brief declares the narration final. The warning still stands."""
     return {**pacing, "warnings": [{**w, "locked_by_narration": narration_locked} for w in pacing["warnings"]]}
@@ -271,7 +293,7 @@ def review_storyboard(brief: Brief, folder: str | Path, brief_path: str | Path, 
             if isinstance(value, (int, float)) and math.isfinite(value) and value >= 0:
                 first_word_start = float(value)
     gates = open_gates(brief, folder, brief_path)
-    scene_advisories: dict[int, list[dict]] = {scene.index: _scene_layout_and_composition_advisories(scene) for scene in brief.script.scenes}
+    scene_advisories: dict[int, list[dict]] = {scene.index: _scene_layout_and_composition_advisories(scene, brief.resolved_format == "music_video") for scene in brief.script.scenes}
     for scene in brief.script.scenes:
         if scene.resolved_scene_type == "motion_graphic" and not (scene.clip_path and (Path(folder) / scene.clip_path).is_file()):
             scene_advisories[scene.index].append(_missing_clip_advisory(scene))
@@ -290,7 +312,7 @@ def review_storyboard(brief: Brief, folder: str | Path, brief_path: str | Path, 
         "timeline": timeline,
         "timing_basis": timing_basis,
         "supplied_timing": supplied_timing,
-        "pacing": _pacing_with_lock(
+        "pacing": _pacing_with_lock(_music_pacing(timeline) if brief.resolved_format == "music_video" else
             review_opening_pacing(timeline, timing_basis, first_word_start_s=first_word_start), brief.narration_locked),
         "gates": gates,
         "variety": _variety_warnings(brief),
@@ -313,10 +335,18 @@ def _gates_html(review: dict) -> str:
     )
 
 
+def scene_type_label(scene):
+    """Review category, with graphic intent taking precedence over a locked clip."""
+    if scene.resolved_scene_type == "motion_graphic" or scene.generation_method == "local_graphic":
+        return "motion graphic"
+    if scene.clip_path or scene.generation_method in {"provided", "external", "direct_clip"}:
+        return "supplied clip"
+    return "generated shot"
+
+
 def _render_text_storyboard(brief: Brief, root: Path, review: dict, project_name: str | None, base: Path | None) -> str:
     name = brief.name or brief.title or brief.concept_name or project_name or root.name
-    from .references import summary
-    flags = summary(brief)
+    flags = summary(brief) or "References needed: none"
     cover = f'<h1>{escape(name)} — Storyboard</h1>'
     if brief.visual_style:
         cover += f'<h2>Shared visual style</h2><p>{escape(brief.visual_style)}</p>'
@@ -329,14 +359,13 @@ def _render_text_storyboard(brief: Brief, root: Path, review: dict, project_name
         image = _asset(root, scene.still_path, "Supplied still", link_base=base) if scene.still_path and (root / scene.still_path).is_file() else ''
         image = re.sub(r'<figcaption[^>]*>.*?</figcaption>', '', image) if image else f'<span>{escape(scene_name)} · no image yet</span>'
         desc = f'<h3>Description</h3><p>{escape(scene.storyboard_treatment)}</p>' if scene.storyboard_treatment and scene.storyboard_treatment != scene.prompt else ''
-        labels = {r.id: r.description for r in brief.references}
-        refs = ", ".join(labels[r] for r in scene.refs if r in labels)
-        references = f'<p class="reference-line">Refs: {escape(refs)}</p>' if refs else ''
+        references = f'<p class="reference-line">Brand reference: {escape(scene_reference_flag(brief, scene))}</p>'
         on_screen = f'<h3>On-screen text</h3><p>{escape(scene.on_screen_text)}</p>' if scene.on_screen_text else ''
         shot = ' / '.join(filter(None, (scene.shot_type, scene.purpose)))
         aspect = (scene.aspect or brief.aspect).replace(":", " / ")
         sections.append(f'''<article class="scene-page"><div class="frame-mat" style="aspect-ratio: {escape(aspect)}">{image}</div><div class="scene-copy"><h2>{escape(scene_name)}</h2>
-<p class="narration">“{escape(scene.vo_text)}”</p>{desc}
+<p class="narration">“{escape(spoken_text(brief, scene))}”</p>{desc}
+<h3>Scene type</h3><p>{escape(scene_type_label(scene))}</p>
 <h3>Generation prompt</h3><p>{escape(scene.prompt)}</p>
 {on_screen}
 <h3>Timing</h3><p>{float(timing["start_s"]):.1f} – {float(timing["end_s"]):.1f} s · {duration:.1f} s · minimum usable {duration + brief.timing.handle_s:.1f} s</p>
@@ -380,7 +409,7 @@ def render_storyboard(brief: Brief, folder: str | Path, review: dict, *, link_ba
     for position, scene in enumerate(brief.script.scenes, start=1):
         kind = scene.resolved_scene_type
         scene_id = (scene.storyboard_id if text_only or "storyboard_id" in scene.model_fields_set else f"{scene.index:02d}") or f"{scene.index:02d}"
-        title = scene.storyboard_title or (scene.vo_text if text_only else scene.prompt)
+        title = scene.storyboard_title or (spoken_text(brief, scene) if text_only else scene.prompt)
         if text_only and len(title) > 90:
             title = title[:87].rsplit(" ", 1)[0] + "…"
         kicker = ((scene.generation_method or kind).replace("_", " ") + (" clip" if scene.generation_method in EXTERNAL_METHODS else "")) if text_only else scene.storyboard_kicker or scene.storyboard_treatment or kind.replace("_", " ").title()
@@ -412,8 +441,10 @@ def render_storyboard(brief: Brief, folder: str | Path, review: dict, *, link_ba
                    f'<div class="label">Referenced images</div><p>{escape(", ".join(scene.image_refs)) or "—"}</p>'
                    + ''.join(_asset(root, ref, ref, link_base=base, thumb_px=160) for ref in scene.image_refs if (root / ref).is_file())) if text_only else ''
         pages.append(f'''<article class="scene-page{" text-only" if text_only else ""}" id="scene-{scene.index}">
-{image}<div class="scene-copy"><div class="kicker">{escape(scene_id) if text_only else "SCENE " + escape(scene_id)} · {escape(kicker)}</div><h2>{escape(title)}</h2>
-<div class="label">Narration</div><p class="narration">“{escape(scene.vo_text)}”</p>
+{image}<div class="scene-copy"><div class="kicker">{escape(scene_id) if text_only else "SCENE " + escape(scene_id)} · {escape(kicker)}</div><h2>{escape(title if source_video else scene.scene_id.replace("_", " "))}</h2>
+<div class="label">Scene type</div><p>{escape(scene_type_label(scene))}</p>
+<div class="label">Brand reference</div><p>{escape(scene_reference_flag(brief, scene))}</p>
+<div class="label">{spoken_label(brief)}</div><p class="narration">“{escape(spoken_text(brief, scene))}”</p>
 <div class="label">On-screen text</div><p class="copy-value">{escape(scene.on_screen_text or '—')}</p>
 <div class="label">Timing</div><p class="copy-value">{clock(start)} – {clock(end)} · {duration:.1f} s · minimum usable {duration + brief.timing.handle_s:.1f} s</p>
 {details}{treatment_html}{note_html}</div>
@@ -425,8 +456,8 @@ def render_storyboard(brief: Brief, folder: str | Path, review: dict, *, link_ba
         def shorten(value: str, limit: int = 75) -> str:
             value = " ".join(value.split())
             return value if len(value) <= limit else value[:limit-1].rstrip() + "…"
-        rows = [f'<tr><td>{escape(s.storyboard_id or f"{s.index:02d}")}</td><td>{escape(shorten(s.vo_text))}</td><td>{escape(shorten(s.prompt))}</td><td>{clock(float(t["start_s"]))} – {clock(float(t["end_s"]))}</td><td>{float(t["end_s"])-float(t["start_s"]):.1f} s</td><td>{float(t["end_s"])-float(t["start_s"])+brief.timing.handle_s:.1f} s</td></tr>' for s, t in zip(brief.script.scenes, timeline)]
-        table_head = '<thead><tr><th>#</th><th>VO line</th><th>Prompt</th><th>Interval</th><th>Duration</th><th>Min usable</th></tr></thead>'
+        rows = [f'<tr><td>{escape(s.storyboard_id or f"{s.index:02d}")}</td><td>{escape(shorten(spoken_text(brief, s)))}</td><td>{escape(shorten(s.prompt))}</td><td>{clock(float(t["start_s"]))} – {clock(float(t["end_s"]))}</td><td>{float(t["end_s"])-float(t["start_s"]):.1f} s</td><td>{float(t["end_s"])-float(t["start_s"])+brief.timing.handle_s:.1f} s</td></tr>' for s, t in zip(brief.script.scenes, timeline)]
+        table_head = '<thead><tr><th>#</th><th>{"Lyric" if brief.resolved_format == "music_video" else "VO line"}</th><th>Prompt</th><th>Interval</th><th>Duration</th><th>Min usable</th></tr></thead>'
     def scene_table(items: list[str]) -> str:
         return f'<table>{table_head}<tbody>{"".join(items)}</tbody></table>'
     compact_cover = len(rows) > (8 if text_only else 14)
@@ -447,11 +478,11 @@ def render_storyboard(brief: Brief, folder: str | Path, review: dict, *, link_ba
         groups = _reference_groups(brief, root, base)
         missing_refs = ''.join(_asset(root, p, "Scene reference", link_base=base) for s in brief.script.scenes for p in s.image_refs)
         legacy_timing = ' '.join(f'{float(t["end_s"])-float(t["start_s"]):.2f}s supplied timing' for t in timeline)
-        estimate_note = '' if supplied_timing else f'Not spoken; excluded from the reading estimate. Estimated reading time: {total:.1f}s not production timing.'
+        estimate_note = '' if supplied_timing or brief.timed else f'Not spoken; excluded from the reading estimate. Estimated reading time: {total:.1f}s not production timing.'
         compatibility = f'<div style="display:none"><h1>{escape(concept_name)}</h1>{escape(brief.goal)}<h2>Reference and visual-variety review</h2>{_gates_html(review)}{groups}{missing_refs}<h2>Opening headline</h2>{escape(brief.headline or "")} {estimate_note} Opening pacing review. review this hold longer than 3s. No timing advisories. Visual review requires looking at the shots. {" ".join(escape(n) for n in notes)} Supplied timeline: {total:.2f}s. {legacy_timing} 1 animation · 1 motion graphic No scene asset supplied (not a generated still). Concept ID: {escape(brief.concept_id or "")}</div>'
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(concept_title)} · Storyboard</title><style>{_STYLE}</style><style>.scene-page.text-only{{grid-template-columns:1.35in 1fr!important;column-gap:18px}}.text-only .frame-mat{{height:2.4in!important;aspect-ratio:auto}}.text-only .position{{left:calc(.5in + 1.35in + 18px)!important}}.text-only .scene-copy{{font-size:9pt;line-height:1.18}}.text-only .scene-copy h2{{font-size:17pt;line-height:1.1;margin:3pt 0 5pt}}.text-only .narration{{font-size:11pt;line-height:1.2}}.text-only .label{{margin:5pt 0 0;font-size:7.5pt}}.text-only p{{margin:1pt 0}}.text-only .review-notes{{margin-top:5pt;padding:3pt 5pt;font-size:8pt}}.cover.text-only-cover th:nth-child(1),.cover.text-only-cover td:nth-child(1){{width:14%;white-space:nowrap}}.cover.text-only-cover th:nth-child(2),.cover.text-only-cover td:nth-child(2){{width:25%}}.cover.text-only-cover th:nth-child(3),.cover.text-only-cover td:nth-child(3){{width:28%}}.cover.text-only-cover th:nth-child(4),.cover.text-only-cover td:nth-child(4){{width:15%}}.cover.text-only-cover th:nth-child(5),.cover.text-only-cover td:nth-child(5),.cover.text-only-cover th:nth-child(6),.cover.text-only-cover td:nth-child(6){{width:9%;white-space:nowrap}}</style></head><body><main>
-<section class="cover{' compact' if compact_cover else ''}{' text-only-cover' if text_only else ''}"><div><div class="kicker">Parallax editorial storyboard</div><h1>{escape(concept_name)} — Storyboard</h1><h1 style="display:none">{escape(concept_name)}</h1>{'<h2 style="display:none">Opening headline</h2>' if brief.headline else ''}<p class="cover-meta">{escape(brief.concept_id or 'v1')} · {len(brief.script.scenes)} scenes · {clock(total)} runtime · {today}{' · Supplied timeline: ' + format(total, '.2f') + 's' if supplied_timing and not source_video else ''}{' · Source video: ' + format(float(source_video['duration_s']), '.2f') + 's' if source_video else ''}</p></div>{cover_table}<div class="footer"><span>{escape(concept_name)} · {escape(brief.concept_id or 'v1')} · Storyboard · {today}</span><span>Cover · page 1 of {len(brief.script.scenes) + 1}</span></div></section>
+<section class="cover{' compact' if compact_cover else ''}{' text-only-cover' if text_only else ''}"><div><div class="kicker">Parallax editorial storyboard</div><h1>{escape(concept_name)} — Storyboard</h1><h1 style="display:none">{escape(concept_name)}</h1>{'<h2 style="display:none">Opening headline</h2>' if brief.headline else ''}<p class="cover-meta">{escape(brief.concept_id or 'v1')} · {len(brief.script.scenes)} scenes · {clock(total)} runtime · {today}{' · Supplied timeline: ' + format(total, '.2f') + 's' if supplied_timing and not source_video else ''}{' · Source video: ' + format(float(source_video['duration_s']), '.2f') + 's' if source_video else ''}</p><p class="cover-note">{escape(summary(brief) or "References needed: none")}</p></div>{cover_table}<div class="footer"><span>{escape(concept_name)} · {escape(brief.concept_id or 'v1')} · Storyboard · {today}</span><span>Cover · page 1 of {len(brief.script.scenes) + 1}</span></div></section>
 {''.join(pages)}{appendix}{compatibility}
 </main></body></html>'''

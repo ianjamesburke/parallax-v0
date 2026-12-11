@@ -15,6 +15,8 @@ from pathlib import Path
 from threading import RLock
 from unittest.mock import patch
 
+from .text_expand import expand_digits
+
 log = logging.getLogger("parallax.whisper_backend")
 
 _DEFAULT_MODEL = "base.en"
@@ -94,18 +96,36 @@ def transcribe_wav(wav_path: str, label: str = "") -> list[dict]:
     log.info("whisper_backend: detected language=%s, %d segments", language, len(result.get("segments", [])))
 
     align_model, metadata = _whisperx.load_align_model(language_code=language, device=device)  # type: ignore[union-attr]
-    aligned = _align_without_punkt(
-        _whisperx,
-        result["segments"], align_model, metadata, audio, device=device, return_char_alignments=False,
-    )
 
     words: list[dict] = []
-    for w in aligned.get("word_segments", []):
-        if w.get("start") is None or w.get("end") is None:
+    for segment in result["segments"]:
+        tokens = str(segment["text"]).split()
+        if not tokens:
             continue
-        words.append({
-            "word": str(w["word"]).strip(),
-            "start": round(float(w["start"]), 3),
-            "end": round(float(w["end"]), 3),
-        })
+        # WhisperX gives a character missing from the alignment model's alphabet (digits, $, %) one audio
+        # frame, so "$500,000" gets 8 frames for "five hundred thousand dollars" and every later word in
+        # the segment lands early. Align the spoken form, then give each original word its span.
+        # shortcut: English number words only, and expand_digits skips 4-digit numbers and decimals;
+        # upgrade when a non-English or year-heavy job needs numerals timed.
+        spoken = [expand_digits(t) if language == "en" else t for t in tokens]
+        aligned = _align_without_punkt(
+            _whisperx,
+            [{**segment, "text": " ".join(spoken)}], align_model, metadata, audio,
+            device=device, return_char_alignments=False,
+        ).get("word_segments", [])
+        counts = [len(s.split()) for s in spoken]
+        if not aligned:
+            log.warning("whisper_backend: segment at %.2fs could not be aligned; its %d words are dropped", segment["start"], len(tokens))
+            continue
+        if len(aligned) != sum(counts):
+            raise RuntimeError(
+                f"whisper_backend: WhisperX returned {len(aligned)} aligned words for a segment of {sum(counts)} "
+                f"at {segment['start']:.2f}s; its word splitting no longer matches transcribe_wav's regrouping."
+            )
+        at = 0
+        for token, count in zip(tokens, counts):
+            timed = [w for w in aligned[at:at + count] if w.get("start") is not None and w.get("end") is not None]
+            at += count
+            if timed:
+                words.append({"word": token, "start": round(float(timed[0]["start"]), 3), "end": round(float(timed[-1]["end"]), 3)})
     return words

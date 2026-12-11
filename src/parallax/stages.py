@@ -67,6 +67,7 @@ class SceneRuntime:
     clip_trim_end_s: float | None = None
     zoom_direction: str | None = None
     zoom_amount: float | None = None
+    punch_in: float | None = None
     video_references: list[str] | None = None
     reference_images: list[str] | None = None
     # Plan-pinned scene length. When unset, clips are generated at DEFAULT_CLIP_DURATION_S
@@ -588,6 +589,8 @@ def stage_stills(plan: dict[str, Any], settings: Settings, state: PipelineState)
             scene_rt.zoom_direction = s["zoom_direction"]
         if s.get("zoom_amount") is not None:
             scene_rt.zoom_amount = float(s["zoom_amount"])
+        if s.get("punch_in"):
+            scene_rt.punch_in = float(s["punch_in"])
         if s.get("video_references"):
             scene_rt.video_references = s["video_references"]
         if s.get("reference_images"):
@@ -743,6 +746,9 @@ def stage_voiceover(plan: dict[str, Any], settings: Settings, state: PipelineSta
     are not set after this stage.
     """
     Path(state.audio_dir).mkdir(exist_ok=True)
+
+    if plan.get("format") == "music_video":
+        return _music_video_audio(plan, settings, state)
 
     original_plan = plan
     if plan.get("audio_path"):
@@ -942,6 +948,32 @@ def stage_voiceover(plan: dict[str, Any], settings: Settings, state: PipelineSta
     state.words_path = words_path
     state.vo_result = vo_result
     return original_plan
+
+
+def _music_video_audio(plan: dict[str, Any], settings: Settings, state: PipelineState) -> dict[str, Any]:
+    """music_video: the song is the soundtrack, untouched at 1.0x. No TTS, no speed-up,
+    no loudness pass, no narration alignment. Word timings (lyrics.json) only drive captions."""
+    def _resolve(value: str) -> str:
+        path = Path(value).expanduser()
+        return str(path if path.is_absolute() else settings.folder / path)
+    if not plan.get("audio_path"):
+        raise ValueError("music_video plan has no audio_path (the song)")
+    audio_path = _resolve(plan["audio_path"])
+    probe = run_ffmpeg(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                        "-of", "default=noprint_wrappers=1:nokey=1", audio_path], capture_output=True, text=True)
+    total = float(probe.stdout.strip() or 0.0)
+    words: list[dict[str, Any]] = []
+    words_path: str | None = None
+    if plan.get("words_path"):
+        words_path = _resolve(plan["words_path"])
+        data = json.loads(Path(words_path).read_text())
+        words = data if isinstance(data, list) else data.get("words", [])
+    _log(settings, f"song: {Path(audio_path).name} ({total:.2f}s) at 1.0x, untouched"
+         + (f"; lyric captions from {Path(words_path).name} ({len(words)} words)" if words_path else "; no lyric timings"))
+    state.audio_path = audio_path
+    state.words_path = words_path
+    state.vo_result = {"words": words, "audio_path": audio_path, "words_path": words_path, "total_duration_s": total}
+    return plan
 
 
 def stage_voice_postprocess(plan: dict[str, Any], settings: Settings, state: PipelineState) -> dict[str, Any]:
@@ -1165,6 +1197,9 @@ def stage_align(plan: dict[str, Any], settings: Settings, state: PipelineState) 
     _log(settings, "align_scenes")
     scenes = state.scenes
 
+    if plan.get("format") == "music_video":
+        return _align_music_video(plan, settings, state)
+
     # When there's no VO (stage_voiceover skipped due to empty script), fall
     # back to per-scene duration_s overrides or a default clip length.
     if state.vo_result is None:
@@ -1209,6 +1244,8 @@ def stage_align(plan: dict[str, Any], settings: Settings, state: PipelineState) 
     aligned = _apply_timing_overrides(aligned, plan.get("scenes", []))
     for s in aligned:
         _log(settings, f"  [{s['index']:02d}] {s.get('start_s', 0):.2f}s – {s.get('end_s', 0):.2f}s ({s.get('duration_s', 0):.2f}s)")
+    if aligned and all(raw_by_idx.get(s["index"], {}).get("duration_s") is not None for s in aligned):
+        _check_narration_fits(aligned[-1]["end_s"], float(words_payload["total_duration_s"]), float(plan.get("voice_speed", 1.0)), settings)
     state.aligned = aligned
     state.aligned_json = json.dumps(aligned)
     _report_opening_pacing(aligned, settings, "aligned narration timeline (including explicit overrides)",
@@ -1223,6 +1260,59 @@ def stage_align(plan: dict[str, Any], settings: Settings, state: PipelineState) 
             "words": vo_result["words"],
             "total_duration_s": words_payload["total_duration_s"],
         }, indent=2))
+    from .assembly import _scene_frame_budgets
+    _scene_frame_budgets(aligned)
+    return plan
+
+
+def _check_narration_fits(picture_s: float, narration_s: float, voice_speed: float, settings: Settings) -> None:
+    """Declared cut times (every scene pinned): the narration is one track that is never moved,
+    stretched or trimmed, so it must end by the last cut. A shorter narration is fine; the picture holds."""
+    import math
+    from .assembly import _ASSEMBLY_FPS
+    frame = 1.0 / _ASSEMBLY_FPS
+    if narration_s > picture_s + frame:
+        fit = math.ceil(voice_speed * narration_s / picture_s * 100) / 100
+        raise ValueError(
+            f"narration is {narration_s:.2f}s but the last scene ends at {picture_s:.2f}s, so {narration_s - picture_s:.2f}s of it "
+            f"would play after the picture. Narration is never trimmed. Fix one: extend the last scenes so the final end_s is at least "
+            f"{narration_s:.2f}s, shorten the script, or set voice_speed: {fit:.2f} (now {voice_speed:g})."
+        )
+    if narration_s < picture_s - frame:
+        _log(settings, f"narration ends at {narration_s:.2f}s; the picture holds to the last cut at {picture_s:.2f}s ({picture_s - narration_s:.2f}s with no narration)")
+
+
+def _align_music_video(plan: dict[str, Any], settings: Settings, state: PipelineState) -> dict[str, Any]:
+    """Cut on the song clock: scenes tile the song back to back from 0s using their
+    declared durations. Never derived from words. Clips are never looped (no_loop)."""
+    from .pacing import review_full_pacing
+    t = 0.0
+    aligned = []
+    for s in state.scenes:
+        if s.duration_s is None:
+            raise ValueError(f"scene {s.index}: music_video scenes need duration_s (from start_s/end_s in the brief)")
+        dur = float(s.duration_s)
+        aligned.append({**_scene_to_dict(s), "start_s": round(t, 3), "end_s": round(t + dur, 3),
+                        "duration_s": round(dur, 3), "no_loop": True})
+        t += dur
+    total = float((state.vo_result or {}).get("total_duration_s") or 0.0)
+    if aligned and total:
+        drift = total - aligned[-1]["end_s"]
+        if abs(drift) > 0.05:
+            _log(settings, f"[warning] scenes end at {aligned[-1]['end_s']:.2f}s but the song is {total:.2f}s; "
+                           + ("extending the last scene to the song end" if 0 < drift <= 1.0 else "re-run `parallax segment` so scenes cover the song"))
+            if 0 < drift <= 1.0:
+                last = aligned[-1]
+                last["end_s"] = round(total, 3)
+                last["duration_s"] = round(last["end_s"] - last["start_s"], 3)
+    for s in aligned:
+        _log(settings, f"  [{s['index']:02d}] {s['start_s']:.2f}s – {s['end_s']:.2f}s ({s['duration_s']:.2f}s)")
+    report = review_full_pacing(aligned)
+    _log(settings, f"pacing: {report['scene_count']} scenes, {report['cuts_per_min']:.1f} cuts/min, "
+                   f"mean {report['mean_s']:.2f}s, median {report['median_s']:.2f}s")
+    runlog.event("qa.full_pacing", level="INFO", **{k: v for k, v in report.items() if k != "warnings"})
+    state.aligned = aligned
+    state.aligned_json = json.dumps(aligned)
     from .assembly import _scene_frame_budgets
     _scene_frame_budgets(aligned)
     return plan
@@ -1411,6 +1501,7 @@ def stage_manifest(plan: dict[str, Any], settings: Settings, state: PipelineStat
     write_manifest(
         manifest_json=json.dumps({
             "version": state.version,
+            **({"format": plan["format"]} if plan.get("format") else {}),
             "image_model": settings.image_model,
             "video_model": settings.video_model,
             "voice": settings.voice,
@@ -1728,7 +1819,7 @@ _KNOWN_SCENE_FIELDS = {
     # no still_path driving frame_images (i.e. pure text-to-video scenes). Distinct
     # from reference_images, which is the image-gen still-frame reference field.
     "video_references",
-    "zoom_direction", "zoom_amount",
+    "zoom_direction", "zoom_amount", "punch_in",
     # Per-scene aspect override — defaults to plan.aspect when absent.
     "aspect",
     # Transitions — per-scene entry transition (xfade). None = hard cut.

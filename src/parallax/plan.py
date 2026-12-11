@@ -142,6 +142,9 @@ class PlanScene(BaseModel):
     clip_trim_start_s: float | Literal["auto"] | None = None
     clip_trim_end_s: float | None = None
 
+    # Static punch-in crop factor (music_video framing alternation); None = full frame.
+    punch_in: float | None = Field(default=None, ge=1.0, le=2.0)
+
     # Ken Burns / zoom
     zoom_direction: str | None = None
     zoom_amount: float | None = None
@@ -209,6 +212,9 @@ class PlanScene(BaseModel):
 class Plan(BaseModel):
     """Top-level plan.yaml schema."""
     model_config = ConfigDict(extra="forbid")
+
+    # voiceover_ad (None) or music_video: a supplied song drives scene timing, played at 1.0x.
+    format: Literal["voiceover_ad", "music_video"] | None = None
 
     # Aspect / resolution
     aspect: Literal["9:16", "16:9", "1:1", "4:3", "3:4"] = "9:16"
@@ -278,6 +284,8 @@ class Plan(BaseModel):
 
     # Pipeline behavior
     stills_only: bool = False
+    # produce writes an editor XML package to <run>/editor/ after the render; false skips it.
+    editor_export: bool = True
     trim_pauses: bool | float = True  # Safely cap long inter-word gaps with bilateral lead-in and crossfade. True caps at 0.75s; a float >=0.4 sets the cap; False preserves provider audio. Does NOT touch scene boundaries.
     voice_postprocess: VoicePostprocess | None = None
     titles: list[dict[str, Any]] | None = None

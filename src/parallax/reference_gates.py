@@ -217,6 +217,9 @@ def open_gates(brief: Brief, folder: str | Path, brief_path: str | Path) -> list
     """
     folder, brief_path = str(folder), str(brief_path)
     scenes = brief.script.scenes
+    if brief.resolved_format == "music_video":
+        # Shots with supplied footage or stills generate nothing, so there is no look to anchor.
+        scenes = [s for s in scenes if not (s.clip_path or s.still_path)]
     gates = []
     waived = _waived(brief, EDITORIAL)
     editorial = [s.index for s in scenes

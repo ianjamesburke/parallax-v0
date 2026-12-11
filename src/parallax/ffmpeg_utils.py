@@ -6,6 +6,7 @@ probing, and shared rawvideo pipe lifecycle.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from collections.abc import Iterable
@@ -141,6 +142,26 @@ def probe_audio_duration(path: "Path | str") -> "float | None":
         return float(out) if out and out != "N/A" else None
     except Exception:
         return None
+
+
+def detect_cuts(video: "Path | str", threshold: float, *, merge_within_s: float = 0.0) -> list[float]:
+    """Times (s) of frames whose ffmpeg scene-change score exceeds `threshold`.
+
+    `merge_within_s` keeps only the first of a run of detections spaced at most that far apart:
+    a flash or dissolve scores above the threshold on several frames but is one cut.
+    """
+    try:
+        proc = run_ffmpeg(
+            ["ffmpeg", "-hide_banner", "-nostdin", "-i", str(video), "-an",
+             "-filter:v", f"select='gt(scene,{threshold})',showinfo", "-f", "null", "-"],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+    except FileNotFoundError as exc:
+        raise ValueError("ffmpeg is required for cut detection; install ffmpeg.") from exc
+    if proc.returncode:
+        raise ValueError(f"ffmpeg cut detection failed for {video}: {proc.stderr.strip()[-300:]}")
+    times = [float(x) for x in re.findall(r"pts_time:([0-9.]+)", proc.stderr)]
+    return [t for prev, t in zip([None, *times], times) if prev is None or t - prev > merge_within_s]
 
 
 def pipe_rawvideo_frames(

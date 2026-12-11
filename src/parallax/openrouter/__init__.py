@@ -71,13 +71,14 @@ from .client import (  # noqa: F401
 
 from .image import (  # noqa: F401
     _ASPECT_TO_REF_RES,
-    _REFERENCE_DESCRIBE_MODEL,
+    VISION_MODEL,
+    ReferenceDescribeError,
     _REFERENCE_DESCRIBE_PROMPT,
     _describe_reference_cache,
-    _describe_reference_uncached,
     _image_real,
     _validate_refs,
     analyze_image,
+    describe_frames,
     describe_reference,
 )
 
@@ -183,11 +184,12 @@ def _with_fallback(*, kind: Kind, alias: str, primary_call, allow_fallback: bool
         try:
             result = _call_with_transient_retry(kind=kind, spec=spec, primary_call=primary_call)
             return result
-        except (InsufficientCreditsError, UntrustedURLError):
+        except (InsufficientCreditsError, UntrustedURLError, ReferenceDescribeError):
             # 402 hits the wallet, not the model — every fallback is on the same
             # wallet, so trying alternates is a guaranteed waste. Re-raise loud.
             # An untrusted provider URL is a security refusal, not a model
             # failure: never resubmit (and re-pay) on another model.
+            # A failed reference describe is the vision model's fault, same for every image model.
             raise
         except Exception as e:
             last_error = e

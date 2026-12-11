@@ -46,7 +46,8 @@ from parallax.shim import is_test_mode
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MOTION_MODEL = "google/gemini-2.5-flash"
+# Verified 2026-12-10 by a live run: `video motion --style flat-explainer` got a valid SceneSpec that rendered cleanly.
+DEFAULT_MOTION_MODEL = "google/gemini-3.8-flash"
 
 CANVAS_WIDTH = 1080
 CANVAS_HEIGHT = 1920
@@ -68,7 +69,8 @@ CANONICAL_STYLE_ORDER = (
     "kinetic-type",
 )
 
-# Per-token fallback rates for google/gemini-2.5-flash on OpenRouter ($0.30/M input, $2.50/M output)
+# Estimate basis, not the default model's price: with ~6k + ~6k tokens these rates still overstate
+# a google/gemini-3.8-flash scene ($0.007 to $0.010 billed per call, measured 2026-12-10).
 _FLASH_PROMPT_COST_PER_TOKEN = 0.30 / 1_000_000
 _FLASH_COMPLETION_COST_PER_TOKEN = 2.50 / 1_000_000
 _FLASH_ESTIMATED_PROMPT_TOKENS = 6_000
@@ -110,6 +112,10 @@ def estimate_motion_cost_usd(
     repairs = resolve_max_layout_repairs(max_repairs)
     # Account for expected repair passes (~8% per allowed repair pass, keeping estimate in ~$0.005-$0.02)
     return round(base_call * (1.0 + 0.08 * min(repairs, 2)), 4)
+
+
+class MotionModelError(RuntimeError):
+    """The motion LLM call failed; the message names the model and where to change it."""
 
 
 class LayoutViolationError(RuntimeError):
@@ -791,7 +797,7 @@ def build_motion_system_prompt(
     duration_s: float = 5.0,
     words: Any = None,
 ) -> str:
-    """Build the system prompt instructing `gemini-2.5-flash` to emit ONLY a JSON `SceneSpec`."""
+    """Build the system prompt instructing the motion model to emit ONLY a JSON `SceneSpec`."""
     palette = norm_brand["palette"]
     fonts = norm_brand["fonts"]
     vocab = preset.get("motion_vocabulary") or {}
@@ -913,11 +919,21 @@ def _call_openrouter_chat(
         req_body["response_format"] = {"type": "json_object"}
 
     t0 = time.monotonic()
-    raw_resp = openrouter_client._post("/chat/completions", req_body)
+    try:
+        raw_resp = openrouter_client._post("/chat/completions", req_body)
+        if hasattr(raw_resp, "json"):
+            openrouter_client._raise_for_credits_or_status(raw_resp)
+    except openrouter_client.InsufficientCreditsError:
+        raise
+    except Exception as exc:
+        detail = getattr(getattr(exc, "response", None), "text", "")[:500] or f"{type(exc).__name__}: {exc}"
+        raise MotionModelError(
+            f"motion model {api_model} failed: {detail}. If the model was retired, update DEFAULT_MOTION_MODEL "
+            "in src/parallax/html_motion.py, or pass --model / set PARALLAX_MOTION_MODEL."
+        ) from exc
     duration_ms = int((time.monotonic() - t0) * 1000)
 
     if hasattr(raw_resp, "json"):
-        openrouter_client._raise_for_credits_or_status(raw_resp)
         payload = raw_resp.json()
     elif isinstance(raw_resp, dict):
         payload = raw_resp

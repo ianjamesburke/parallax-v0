@@ -6,9 +6,10 @@ import time as _time
 from pathlib import Path
 from typing import Any
 
-from ..log import get_logger
+from .. import runlog
 from ..models import ModelSpec
 from .client import (
+    InsufficientCreditsError,
     _check_key,
     _post,
     _raise_for_credits_or_status,
@@ -16,8 +17,6 @@ from .client import (
     note_billed_cost,
     note_generation_id,
 )
-
-log = get_logger("openrouter")
 
 # Default rendering size paired with each aspect — used to fit reference
 # images so a model's "match the reference aspect" instinct aligns with the
@@ -30,7 +29,10 @@ _ASPECT_TO_REF_RES: dict[str, str] = {
     "3:4":  "768x1024",
 }
 
-_REFERENCE_DESCRIBE_MODEL = "google/gemini-2.5-flash"
+# One model for reference describe, `image analyze` and shot describe, so a retirement is one edit.
+# Verified 2026-12-10 by live calls: describes a reference image, and returns JSON that validates
+# against a pydantic-generated strict schema.
+VISION_MODEL = "google/gemini-3.1-flash-lite"
 _REFERENCE_DESCRIBE_PROMPT = (
     "Describe this image as a reference for downstream image generation. "
     "If it shows a character (person, animal, stylized figure), describe "
@@ -41,6 +43,10 @@ _REFERENCE_DESCRIBE_PROMPT = (
 )
 
 _describe_reference_cache: dict[tuple[str, float], str] = {}
+
+
+class ReferenceDescribeError(RuntimeError):
+    """The vision description of a reference image failed, so no image was generated from it."""
 
 
 def _fit_reference_bytes(path: Path, resolution: str) -> bytes:
@@ -88,50 +94,6 @@ def _validate_refs(reference_images, spec: ModelSpec) -> list[Path]:
     return resolved
 
 
-def _describe_reference_uncached(image_path: str) -> str:
-    """Vision-LLM describe pass — caller-friendly wrapper hits OpenRouter
-    with a vision-capable model and returns a short textual description
-    used to anchor character / style consistency when only one reference
-    image is being passed alongside the prompt.
-
-    Failures fall back to an empty string so callers can degrade
-    gracefully (the reference image still gets passed, just without an
-    accompanying description).
-    """
-    import base64
-
-    try:
-        _check_key()
-    except Exception:
-        return ""
-    p = Path(image_path)
-    if not p.is_file():
-        return ""
-    suffix = p.suffix.lstrip(".").lower() or "png"
-    b64 = base64.b64encode(p.read_bytes()).decode("ascii")
-    body = {
-        "model": _REFERENCE_DESCRIBE_MODEL,
-        "messages": [{"role": "user", "content": [
-            {"type": "text", "text": _REFERENCE_DESCRIBE_PROMPT},
-            {"type": "image_url", "image_url": {
-                "url": f"data:image/{suffix};base64,{b64}"
-            }},
-        ]}],
-    }
-    try:
-        resp = _post("/chat/completions", body, timeout=60.0)
-        _raise_for_credits_or_status(resp)
-        data = resp.json()
-        note_billed_cost(data)
-        content = data["choices"][0]["message"]["content"]
-        if isinstance(content, list):
-            content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-        return (content or "").strip()
-    except Exception as e:
-        log.warning("reference describe call failed (%s) — returning empty", e)
-        return ""
-
-
 def describe_reference(image_path: str | Path) -> str:
     """Cached single-image describe. Re-uses the result across an entire
     `parallax produce` run so a 9-scene plan with one shared character
@@ -139,15 +101,23 @@ def describe_reference(image_path: str | Path) -> str:
 
     Cache key: (absolute_path, mtime). Editing the reference invalidates
     the cache automatically.
+
+    Raises `ReferenceDescribeError` on any failure; a 402 stays `InsufficientCreditsError`.
     """
     p = Path(image_path).resolve()
     try:
-        mtime = p.stat().st_mtime
-    except Exception:
-        return ""
-    key = (str(p), mtime)
-    if key not in _describe_reference_cache:
-        _describe_reference_cache[key] = _describe_reference_uncached(str(p))
+        key = (str(p), p.stat().st_mtime)
+        if key not in _describe_reference_cache:
+            _describe_reference_cache[key] = analyze_image(p, _REFERENCE_DESCRIBE_PROMPT)
+    except InsufficientCreditsError:
+        raise
+    except Exception as exc:
+        body = getattr(getattr(exc, "response", None), "text", "")[:500]
+        raise ReferenceDescribeError(
+            f"reference description failed for {p} with model {VISION_MODEL} "
+            f"({type(exc).__name__}: {exc}{'; provider body: ' + body if body else ''}). No image was generated. "
+            "If the model was retired, update VISION_MODEL in src/parallax/openrouter/image.py."
+        ) from exc
     return _describe_reference_cache[key]
 
 
@@ -155,7 +125,7 @@ def analyze_image(
     image_path: str | Path,
     question: str | None = None,
     *,
-    model: str = "google/gemini-2.5-flash",
+    model: str = VISION_MODEL,
 ) -> str:
     """Send an image to a vision model and return the text response.
 
@@ -164,9 +134,7 @@ def analyze_image(
     parallax tier alias — this is a general-purpose vision call, not a
     generation call).
 
-    Raises on API failure (unlike `describe_reference` which swallows errors
-    for pipeline resilience — this is a user-facing command, so it should
-    fail loud).
+    Raises on API failure and on an empty reply.
     """
     import base64
 
@@ -189,10 +157,41 @@ def analyze_image(
     resp = _post("/chat/completions", body, timeout=60.0)
     _raise_for_credits_or_status(resp)
     data = resp.json()
-    content = data["choices"][0]["message"]["content"]
+    note_billed_cost(data)
+    content = (data.get("choices") or [{}])[0].get("message", {}).get("content")
     if isinstance(content, list):
         content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-    return (content or "").strip()
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError(f"OpenRouter {model} returned no text: {str(data)[:300]}")
+    return content.strip()
+
+
+def describe_frames(frames: list[Path], prompt: str, schema: dict, *, model: str = VISION_MODEL) -> str:
+    """Send frames to a vision model and return its reply as JSON text constrained to `schema`.
+
+    Raises on any API failure; the caller validates the JSON against its own model.
+    """
+    import base64
+
+    _check_key()
+    images = [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(f.read_bytes()).decode('ascii')}"}}
+        for f in frames
+    ]
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, *images]}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}},
+    }
+    resp = _post("/chat/completions", body, timeout=60.0)
+    _raise_for_credits_or_status(resp)
+    data = resp.json()
+    note_billed_cost(data)
+    note_generation_id(data.get("id"))
+    content = (data.get("choices") or [{}])[0].get("message", {}).get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError(f"OpenRouter {model} returned no JSON content: {str(data)[:300]}")
+    return content
 
 
 def _image_real(
@@ -231,20 +230,19 @@ def _image_real(
 
     styled_prompt = prompt
     # Style consistency anchor via vision-LLM description of the first reference.
+    # A failed describe raises here, before the paid call: without it the image drifts off the reference.
     if refs:
-        try:
-            ref_desc = describe_reference(refs[0])
-        except Exception:
-            ref_desc = ""
-        if ref_desc:
-            styled_prompt = (
-                f"STYLE REFERENCE (the FIRST attached image is the canonical "
-                f"character & visual-style reference — every generated image "
-                f"MUST match this character's appearance and this exact visual "
-                f"style; do NOT default to photoreal if the reference is "
-                f"stylized): {ref_desc}\n\n"
-                f"{prompt}"
-            )
+        ref_desc = describe_reference(refs[0])
+        runlog.event("openrouter.image.reference_described", reference=str(refs[0]),
+                     model=VISION_MODEL, description=ref_desc)
+        styled_prompt = (
+            f"STYLE REFERENCE (the FIRST attached image is the canonical "
+            f"character & visual-style reference — every generated image "
+            f"MUST match this character's appearance and this exact visual "
+            f"style; do NOT default to photoreal if the reference is "
+            f"stylized): {ref_desc}\n\n"
+            f"{prompt}"
+        )
 
     target_aspect_res: str | None = (
         _ASPECT_TO_REF_RES.get(aspect_ratio) if aspect_ratio else None

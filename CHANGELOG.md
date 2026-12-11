@@ -2,6 +2,59 @@
 
 Newest releases appear first.
 
+## [0.8.2] — 2026-12-10
+
+### Added
+- feat: `parallax analyze VIDEO [--visual]` writes the observable facts of a finished video as JSON: source, word timestamps, and one entry per shot with its cut times and spoken text. `--visual` adds a per-shot description, shot size, imagery type, on-screen text, and whether a person or a logo is visible (paid; prints the estimate first). `parallax schema analysis` prints the schema. `ingest --visual` runs on the same code; its "not implemented" stub is gone.
+- feat: a `voiceover_ad` brief can declare cut times: `start_s`/`end_s` on every scene or on none, tiling from 0. The picture cuts on those times and the narration plays through as one track; a timed scene may have empty `vo_text`. If the narration ends after the last `end_s`, `produce` stops at align with both lengths and a `voice_speed` that fits.
+- feat: pre-spend coverage check. `produce`, in-project `image generate` and `video animate` stop before any provider call while a declared asset is missing or unreadable (song or narration, `assets.provided`, brand logo and app screens, the paths of a `supplied` reference). A reference still marked `missing` blocks paid video for the scenes that use it and only warns for review stills. `status: waived` needs a `waiver_reason`. `parallax check` lists every declared asset under `coverage`.
+
+### Fixed
+- Reference descriptions, `parallax image analyze` and `parallax video motion` pointed at a model OpenRouter retired. Reference descriptions failed silently and stills were generated without them. All vision calls now use one `VISION_MODEL`; a failed description stops the image call before spend, and a retired motion model fails with one clear line.
+- Word times after numerals. The aligner gave digits and symbols one audio frame each, so words after "$500,000" landed early; this affected captions and cuts in `produce` as well as `analyze`. Numerals are now aligned as spoken and keep their written form.
+- `music_video` plans dropped the brief's `brand` block.
+- A narrated plan with every scene pinned raised a false "TTS audio ended early" warning.
+
+### Changed
+- Tests have a 120 s default per-test timeout, so a hung test fails by name.
+
+## [0.8.1] — 2026-12-10
+
+### Added
+- feat: `parallax produce` writes the editor XML package by default, after every successful render, into the run's own folder `parallax/output/vN/editor/` (timeline.xml xmeml v4, timeline.fcpxml, captions/captions.srt, assets/, README.txt, handoff.json, reference/). Same code as `parallax export editor` (`export_editor_package`) pinned to that run's manifest. The path is printed at the end of the run. `--no-editor-export` (or plan key `editor_export: false`) skips it. `--stills-only` and `--scene N` runs write no package. `parallax export editor` and its `<folder>/editor-handoff/` default are unchanged.
+- feat: `parallax produce --json` prints the run result as JSON on stdout (progress moves to stderr), with `editor_export: {path, files, assets, sequence_duration_frames, fps, warnings}`, `{path: null, error}` when the export failed, or `null` when skipped.
+- feat: `parallax cut` already exported by default; `--no-editor-export` is now accepted there too as an alias for `--no-export-editor`.
+
+### Changed
+- An editor export failure never costs the render: the MP4 stays, produce prints a loud WARNING to stderr (and `editor_export.error` in `--json`) and exits 0. Produce exits non-zero only when the render itself failed. Rationale: the MP4 is the paid deliverable and the package can be rebuilt at no cost with `parallax export editor --manifest <run>/manifest.yaml`.
+- music_video packages put the song on audio track A1 as `assets/song.<ext>` (source extension kept), with the xmeml clipitem and FCPXML asset/clip named "Song" (FCPXML audioRole music). Detected from manifest `format` (now written by produce) or, for older runs, the run's plan.yaml. voiceover_ad naming (`assets/voiceover.<ext>`) is unchanged.
+- The editor export now accepts `parallax/output/vN/editor` as an output dir; every other path inside `parallax/` is still refused.
+
+## [0.8.0] — 2026-12-09
+
+### Added
+- feat: `music_video` format. A supplied song drives time-based scenes (`start_s`/`end_s`, optional `lyric`, no `vo_text`); the song plays untouched at 1.0x (no TTS, speed-up, loudness pass or narration alignment); cuts land on scene times; video length equals song length.
+- feat: format lock. Brief `format: voiceover_ad | music_video` (default voiceover_ad) and `song_path`. Inferred as music_video when a song is supplied (song.*/music.*, song_path, or audio_path) with no script.txt or vo_text. `parallax check` prints the resolved format and why, warns when `format:` is missing, and errors when a song is supplied but the brief would read as a voiceover ad.
+- feat: `parallax lyrics` times sung words locally (faster-whisper, no paid API) and writes `parallax/lyrics.json`; a supplied `lyrics.txt` is the text truth, fuzzily aligned to the transcript, and lines the transcript missed are re-spread. `--words` imports existing timings.
+- feat: `parallax segment` cuts the song into ~2.5s scenes (1.2–4.5s, `--target`): lyric lines, long lines split at word/phrase boundaries, instrumental intro/gaps/outro as their own scenes, short scenes merged; writes brief.yaml scenes and `parallax/segments.yaml` and prints the suggested scene count.
+- feat: per-scene `clip_in_s` (source in-point) so one clip supplies several shots; stills get a slow 6% push-in.
+- feat: framing alternation: adjacent shots from the same source alternate wide / 1.25x punch-in (per-scene `framing` override); `parallax check` warns `invisible_cut` when they would not read.
+- feat: `lyric` caption style (music_video default): 2–4 words, bold white caps, purple highlight box on the sung word, centered ~60% down, breaking at lyric line ends. `parallax plan --no-captions` or brief `captions: false` turns captions off.
+- feat: whole-video pacing check for music_video in `parallax check`/`validate`/storyboard: cuts/min, mean/median shot; warns on scenes over 4.5s; errors when the mean exceeds 4s or there are fewer than 0.6× the suggested scenes. Also checks song coverage, footage length per shot, and missing media.
+- docs: `parallax guide` starts with "step 0: pick the format"; new `parallax guide music_video` topic with storyboard prompt wording for music videos. README install note (not the retired `parallax-cli`) and music-video quick path.
+
+### Changed
+- fix: music_video never loops or ping-pongs footage; a too-short clip holds its last frame as a last resort and `check` reports it as `clip_short`.
+- fix: storyboard shows a Lyric column for music videos and does not flag "montage"/"collage" as compound direction.
+- tests: live provider tests run only with `PARALLAX_LIVE_TESTS=1`, independent of `OPENROUTER_API_KEY` in the environment.
+
+## [0.7.8] — 2026-11-04
+
+### Changes
+- docs: share only the unified storyboard PDF as one review attachment, with a short summary of open flags; keep stills inside it unless the requester asks for individual images.
+- fix: show scene type and explicit brand-reference requirements with project reference IDs and missing/supplied status in HTML and bundled PDF renderings. Include a References needed cover summary on every rendering path, including when none are missing.
+- tests: pin PDF-only review guidance and metadata with and without stills, including the bundled PDF fallback.
+
 ## [0.7.7] — 2026-11-04
 
 ### Changes

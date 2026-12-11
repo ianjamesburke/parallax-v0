@@ -71,6 +71,11 @@ class ProductionResult:
     stills_dir: Path | None
     cost_usd: float
     error: str | None
+    # {"path", "files", "warnings"} on success; {"path": None, "error"} when the export failed;
+    # None when skipped (--no-editor-export, plan editor_export: false, stills_only, or no render).
+    editor_export: dict[str, Any] | None = None
+    # The pre-spend coverage report (parallax.coverage.report) when it blocked the run.
+    coverage: dict[str, Any] | None = None
 
 
 def _apply_regenerate_flags(plan: dict, plan_path: Path) -> None:
@@ -187,6 +192,42 @@ def _refresh_storyboard_package(plan: dict[str, Any], settings: Any) -> None:
         log.warning("failed to refresh storyboard-package from %s: %s", brief_path, exc)
 
 
+def export_run_editor_package(folder: str | Path, output_dir: str | Path) -> dict[str, Any]:
+    """Write the editor XML package for one produce run into `<output_dir>/editor/`.
+
+    Same logic as `parallax export editor` (export_editor_package) pinned to this run's
+    manifest. Never raises: a failed export must not cost the user the rendered MP4, so
+    failures come back as {"path": None, "error": ...} for the caller to report.
+    """
+    from .editor_export import export_editor_package, run_editor_dir
+
+    out_dir = Path(output_dir)
+    try:
+        summary = export_editor_package(
+            folder,
+            run_editor_dir(out_dir),
+            manifest_path=out_dir / "manifest.yaml",
+        )
+    except Exception as exc:  # noqa: BLE001 — reported, never fatal to the render
+        return {"path": None, "error": f"{type(exc).__name__}: {exc}"}
+    files = {
+        "timeline_xml": "timeline.xml",
+        "timeline_fcpxml": "timeline.fcpxml" if "timeline.fcpxml" in summary["files"] else None,
+        "captions_srt": "captions/captions.srt" if "captions/captions.srt" in summary["files"] else None,
+        "readme": "README.txt",
+        "handoff_json": "handoff.json",
+        "main_audio": summary["main_audio"]["path"],
+    }
+    return {
+        "path": summary["out_dir"],
+        "files": {k: str(Path(summary["out_dir"]) / v) for k, v in files.items() if v},
+        "assets": sum(1 for f in summary["files"] if f.startswith("assets/")),
+        "sequence_duration_frames": summary["sequence_duration_frames"],
+        "fps": summary["fps"],
+        "warnings": summary.get("warnings") or [],
+    }
+
+
 def run_plan(
     folder: str | Path,
     plan_path: str | Path,
@@ -194,6 +235,7 @@ def run_plan(
     mode: "ProductionMode | None" = None,
     hq: bool = False,
     debug_level: int = 0,
+    editor_export: bool = True,
 ) -> ProductionResult:
     """Run the full plan-driven production pipeline.
 
@@ -271,6 +313,26 @@ def run_plan(
         # Print the estimate before anything touches a provider.
         from .preflight import compute_preflight, format_preflight
         _pf_result = compute_preflight(plan, folder=folder, output_resolution=settings.resolution)
+
+        # Paid work ahead: every asset the source brief declares must be on disk and readable first,
+        # and a reference still marked missing must not reach a scene this run pays to animate.
+        if settings.mode == ProductionMode.REAL and (not _pf_result.voiceover_locked or any(not s.locked for s in _pf_result.scenes)):
+            from .coverage import format_report, project_report
+            source_brief = plan.get("source_brief")
+            if source_brief is None:
+                print("    coverage not checked: the plan has no source_brief, so no brief declares its assets", flush=True)
+            else:
+                try:
+                    coverage = project_report(folder / Path(source_brief).expanduser(), folder,
+                                              paid_video=[s.index for s in _pf_result.scenes if s.kind == "clip" and not s.locked])
+                except ValueError as e:
+                    return ProductionResult(status="error", run_id=None, output_dir=None,
+                                            final_video=None, stills_dir=None, cost_usd=0.0, error=str(e))
+                if coverage["status"] == "blocked":
+                    return ProductionResult(status="error", run_id=None, output_dir=None,
+                                            final_video=None, stills_dir=None, cost_usd=0.0, coverage=coverage,
+                                            error=f"a declared asset is missing or unreadable; no provider was called.\n{format_report(coverage)}")
+                print(format_report(coverage), flush=True)
         print(format_preflight(_pf_result), flush=True)
 
         # Pre-flight: in real-mode, check OpenRouter credits before any work runs.
@@ -378,6 +440,11 @@ def run_plan(
                 except OSError:
                     shutil.copy2(state.current_video, export_dst)
             runlog.end_run(status="ok", final_video=str(state.current_video))
+            editor_result = None
+            if editor_export and plan.get("editor_export", True) and state.current_video:
+                editor_result = export_run_editor_package(settings.folder, Path(state.out_dir))
+                if editor_result.get("error"):
+                    settings.events("log", {"msg": f"WARNING: editor export failed: {editor_result['error']}"})
             return ProductionResult(
                 status="ok",
                 run_id=run_id,
@@ -386,6 +453,7 @@ def run_plan(
                 stills_dir=None,
                 cost_usd=settings.usage.total_cost_usd,
                 error=None,
+                editor_export=editor_result,
             )
         except Exception as _exc:
             runlog.event(
