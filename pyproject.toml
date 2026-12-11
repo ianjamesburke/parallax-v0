@@ -33,6 +33,8 @@ packages = ["src/parallax"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+# A hung test fails and names itself; slow live tests override with @pytest.mark.timeout(N).
+timeout = 120
 
 [tool.uv]
 default-groups = ["dev", "align"]
