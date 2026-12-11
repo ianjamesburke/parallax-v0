@@ -104,6 +104,13 @@ def test_image_real_mode_round_trip(monkeypatch, tmp_path):
     assert head[:4] == b"\x89PNG" or head[:3] == b"\xff\xd8\xff"
 
 
+@pytest.mark.live
+def test_vision_model_is_still_listed_on_openrouter():
+    """A retired vision model fails every reference describe, `image analyze` and `analyze --visual`."""
+    listed = {m["id"] for m in httpx.get(f"{openrouter._BASE}/models", timeout=30.0).json()["data"]}
+    assert openrouter.VISION_MODEL in listed
+
+
 def test_video_real_mode_with_bad_key_exhausts_when_only_cheaper_fallback_exists(monkeypatch, tmp_path):
     """A cheaper fallback remains permitted without an explicit opt-in."""
     monkeypatch.setenv("PARALLAX_TEST_MODE", "0")
