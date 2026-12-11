@@ -1249,7 +1249,7 @@ def stage_align(plan: dict[str, Any], settings: Settings, state: PipelineState) 
     for s in aligned:
         _log(settings, f"  [{s['index']:02d}] {s.get('start_s', 0):.2f}s – {s.get('end_s', 0):.2f}s ({s.get('duration_s', 0):.2f}s)")
     if aligned and all(raw_by_idx.get(s["index"], {}).get("duration_s") is not None for s in aligned):
-        _check_narration_fits(aligned[-1]["end_s"], float(words_payload["total_duration_s"]), float(plan.get("voice_speed", 1.0)), settings)
+        _check_narration_fits(aligned[-1]["end_s"], words_payload, float(plan.get("voice_speed", 1.0)), settings)
     state.aligned = aligned
     state.aligned_json = json.dumps(aligned)
     _report_opening_pacing(aligned, settings, "aligned narration timeline (including explicit overrides)",
@@ -1269,12 +1269,15 @@ def stage_align(plan: dict[str, Any], settings: Settings, state: PipelineState) 
     return plan
 
 
-def _check_narration_fits(picture_s: float, narration_s: float, voice_speed: float, settings: Settings) -> None:
+def _check_narration_fits(picture_s: float, words_payload: dict[str, Any], voice_speed: float, settings: Settings) -> None:
     """Declared cut times (every scene pinned): the narration is one track that is never moved,
-    stretched or trimmed, so it must end by the last cut. A shorter narration is fine; the picture holds."""
+    stretched or trimmed, so its speech must end by the last cut. A shorter narration is fine; the picture holds."""
     import math
     from .assembly import _ASSEMBLY_FPS
     frame = 1.0 / _ASSEMBLY_FPS
+    words = words_payload.get("words") or []
+    # Measure the last spoken word, not the file: TTS files carry trailing silence (0.33 s on a real Gemini take).
+    narration_s = float(words[-1]["end"]) if words else float(words_payload["total_duration_s"])
     if narration_s > picture_s + frame:
         fit = math.ceil(voice_speed * narration_s / picture_s * 100) / 100
         raise ValueError(
