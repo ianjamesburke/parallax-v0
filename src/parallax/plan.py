@@ -29,6 +29,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .brief import GenerationMethod
 from .voice_defaults import DEFAULT_VOICE, DEFAULT_VOICE_MODEL, resolve_voice_defaults
 
 _stills_only_ctx: contextvars.ContextVar[bool] = contextvars.ContextVar("_stills_only_ctx", default=False)
@@ -104,6 +105,8 @@ class PlanScene(BaseModel):
     index: int
     shot_type: Literal["character", "broll", "screen"] = "broll"
     scene_type: Literal["still", "animation", "motion_graphic"] | None = None
+    # direct_clip, external and provided: the clip is made outside Parallax and supplied as clip_path.
+    generation_method: GenerationMethod | None = None
     vo_text: str = ""
     prompt: str = ""
 
@@ -226,6 +229,8 @@ class Plan(BaseModel):
     voice_model: str = DEFAULT_VOICE_MODEL
     voice_prompt: str | None = None
     brand: dict[str, Any] | None = None
+    # Shared art direction, appended to every generated still and clip prompt.
+    visual_style: str | None = None
     style: str | None = None
     style_hint: str | None = None
     pronunciations: dict[str, str] = Field(default_factory=dict)

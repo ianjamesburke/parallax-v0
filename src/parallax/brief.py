@@ -66,6 +66,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 _ALLOWED_ASPECTS = ("9:16", "16:9", "1:1", "4:3", "3:4")
+GenerationMethod = Literal["still", "image_to_video", "direct_clip", "external", "local_graphic", "provided"]
 PUNCH_IN_ZOOM = 1.25  # music_video punch-in crop between adjacent shots from one source
 
 
@@ -173,7 +174,7 @@ class BriefScene(BaseModel):
     index: int
     scene_id: str | None = None
     purpose: Literal["establish", "action", "reaction", "product_ui", "proof", "transition", "cta"] | None = None
-    generation_method: Literal["still", "image_to_video", "direct_clip", "external", "local_graphic", "provided"] | None = None
+    generation_method: GenerationMethod | None = None
     brand_ref: BrandRef = Field(default_factory=BrandRef)
     refs: list[str] = Field(default_factory=list)
     takes: list[Take] = Field(default_factory=list)
@@ -282,7 +283,7 @@ class Brief(BaseModel):
     # music_video: a supplied song drives time-based scenes; inferred when song_path is set.
     format: Literal["voiceover_ad", "music_video"] | None = None
     song_path: str | None = None  # music_video: the song, played untouched at 1.0x
-    captions: bool | None = None  # music_video: lyric captions default on; false turns them off
+    captions: bool | None = None  # false turns burned captions off; unset or true leaves them on
     visual_style: str | None = None
     concept_name: str | None = None
     name: str | None = None
@@ -449,12 +450,10 @@ class Brief(BaseModel):
     # ----------------------------------------------------- Plan derivation
 
     def to_plan_skeleton(self, *, stills_only: bool = False) -> dict:
-        """Project the brief into a partial plan.yaml dict.
+        """Project the brief into a partial plan.yaml dict, for both formats.
 
-        The planner (`parallax plan`) is responsible for filling in
-        per-scene model aliases, locked stills, and any
-        provider-specific fields. This method gives it a starting point
-        with the brief's deterministic fields already populated.
+        Each field goes where the classification at the end of this module says. The planner
+        (`parallax plan`) then fills in model aliases, imported takes and provided-asset paths.
         """
         if not stills_only:
             for scene in self.script.scenes:
@@ -468,54 +467,44 @@ class Brief(BaseModel):
                         f"scene {scene.index}: motion_graphic needs a locally rendered clip_path before planning. "
                         "Review the storyboard, render the graphic, then add its clip_path; AI generation is not supported for this scene type."
                     )
-        if self.resolved_format == "music_video":
-            return self._music_video_plan_skeleton(stills_only=stills_only)
-        # Scene starts are the declared cut times, else an estimate from the configured words/s and
-        # voice speed, which is deliberately conservative: every beat beginning in the opening
-        # window is animated unless the author explicitly wrote animate: false.
+        from .reference_gates import EXTERNAL_METHODS
+        music_video = self.resolved_format == "music_video"
+        audio = self.song if music_video else self.audio_path
+        # A voiceover_ad scene starts at its declared cut time, else at an estimate from the configured
+        # words/s and voice speed, which is deliberately conservative: every still beginning inside
+        # animate_opening_s is animated unless the author wrote animate: false. A scene made outside
+        # Parallax is never auto-animated, and music_video never is (that would spend).
         cursor = 0.0
         scenes_out = []
-        for s in self.script.scenes:
+        for s, framing in zip(self.script.scenes, self.music_video_framings()):
             explicit_false = "animate" in s.model_fields_set and not s.animate
-            auto = self.aspect == "9:16" and cursor < self.animate_opening_s and not explicit_false and s.resolved_scene_type == "still" and s.generation_method not in ("direct_clip", "external")
+            auto = not music_video and self.aspect == "9:16" and cursor < self.animate_opening_s and not explicit_false and s.resolved_scene_type == "still" and s.generation_method not in EXTERNAL_METHODS
             animate = s.animate or auto
             item = {
-                "index": s.index, "shot_type": s.shot_type,
-                **({"scene_type": "animation"} if auto else ({"scene_type": s.scene_type} if s.scene_type else {})),
-                "vo_text": s.vo_text, "prompt": s.prompt,
-                # Measured from the previous end_s so each cut lands on its declared time.
-                **({"duration_s": round(s.end_s - cursor, 3)} if self.timed else {}),  # type: ignore[operator]
-                **({"animate": True} if animate else {}),
+                **_carried(s, SCENE_CARRIED),
+                "prompt": s.prompt or (music_video and s.lyric) or "",
+                **_set(scene_type="animation" if auto else s.scene_type, animate=animate, reference_images=s.image_refs, clip_trim_start_s=s.clip_in_s,
+                       reference=not music_video and self.character_reference and s.shot_type == "character"),
                 **({"motion_prompt": s.motion_prompt or s.prompt} if animate else {}),
-                **({"aspect": s.aspect} if s.aspect else {}), **({"reference_images": s.image_refs} if s.image_refs else {}),
-                **({"reference": True} if self.character_reference and s.shot_type == "character" else {}),
-                **({"still_path": s.still_path} if s.still_path else {}), **({"clip_path": s.clip_path} if s.clip_path else {}),
-                **({"clip_trim_start_s": s.clip_in_s} if s.clip_in_s else {}),
-                **({"motion_style": s.motion_style} if s.motion_style else {}),
-                **({"html_path": s.html_path} if s.html_path else {}),
-                **({"regenerate": True} if s.regenerate else {}),
             }
-            scenes_out.append(item)
+            if self.timed:
+                # voiceover_ad measures from the previous end_s so each cut lands on its declared time.
+                item["duration_s"] = round(s.end_s - (s.start_s if music_video else cursor), 3)  # type: ignore[operator]
+            if music_video:
+                item.update(_set(punch_in=framing == "punch_in" and PUNCH_IN_ZOOM))
+                if not s.clip_path and s.resolved_scene_type == "still" and not s.animate:
+                    item.update(zoom_direction="in", zoom_amount=1.06)  # a still gets a slow 6% push-in
+            scenes_out.append({key: item[key] for key in sorted(item, key=_SCENE_KEY_ORDER.index)})
             cursor = s.end_s if self.timed else cursor + max(.5, len(s.vo_text.split()) / (self.timing.estimate_wps * self.timing.speed))  # type: ignore[assignment]
         return {
-            **self._plan_carry_through(stills_only=stills_only),
-            **({"voice_prompt": self.voice_prompt} if self.voice_prompt else {}),
-            "voice_speed": self.voice_speed if "voice_speed" in self.model_fields_set or not self.audio_path else 1.15,
-            **({"audio_path": self.audio_path, "audio_supplied": True} if self.audio_path else {}),
-            **({"pronunciations": self.pronunciations} if self.pronunciations else {}),
-            "animate_opening_s": self.animate_opening_s,
+            **_set(format=music_video and "music_video", stills_only=stills_only),
+            **_carried(self, BRIEF_CARRIED),
+            # music_video synthesizes nothing: the song plays untouched at 1.0x.
+            **({} if music_video else _set(voice_prompt=self.voice_prompt, pronunciations=self.pronunciations)),
+            "voice_speed": 1.0 if music_video else self.voice_speed if "voice_speed" in self.model_fields_set or not self.audio_path else 1.15,
+            **_set(audio_path=audio, audio_supplied=bool(audio), captions=self.captions is False and "skip"),
+            "animate_opening_s": 0.0 if music_video else self.animate_opening_s,
             "scenes": scenes_out,
-        }
-
-    def _plan_carry_through(self, *, stills_only: bool) -> dict:
-        """Top-level plan keys every format copies from the brief unchanged."""
-        return {
-            "aspect": self.aspect,
-            "voice": self.voice,
-            **({"brand": self.brand} if self.brand else {}),
-            **({"words_path": self.words_path} if self.words_path else {}),
-            **({"stills_only": True} if stills_only else {}),
-            **({"headline": self.headline} if self.headline else {}),
         }
 
     def music_video_framings(self) -> list[str]:
@@ -535,38 +524,78 @@ class Brief(BaseModel):
             prev_key = key
         return out
 
-    def _music_video_plan_skeleton(self, *, stills_only: bool = False) -> dict:
-        """music_video: the song plays untouched at 1.0x and scenes cut on the song clock.
 
-        No auto-animation (that would spend); stills get a slow 6% push-in; clip_in_s
-        becomes the clip trim in-point. Assembly never loops a short clip in this format.
-        """
-        scenes_out = []
-        for s, framing in zip(self.script.scenes, self.music_video_framings()):
-            item: dict[str, Any] = {
-                "index": s.index, "shot_type": s.shot_type,
-                **({"scene_type": s.scene_type} if s.scene_type else {}),
-                **({"punch_in": PUNCH_IN_ZOOM} if framing == "punch_in" else {}),
-                "vo_text": "", "prompt": s.prompt or (s.lyric or ""),
-                "duration_s": round(float(s.end_s) - float(s.start_s), 3),  # type: ignore[arg-type]
-                **({"animate": True, "motion_prompt": s.motion_prompt or s.prompt} if s.animate else {}),
-                **({"aspect": s.aspect} if s.aspect else {}), **({"reference_images": s.image_refs} if s.image_refs else {}),
-                **({"still_path": s.still_path} if s.still_path else {}), **({"clip_path": s.clip_path} if s.clip_path else {}),
-                **({"clip_trim_start_s": s.clip_in_s} if s.clip_in_s else {}),
-                **({"motion_style": s.motion_style} if s.motion_style else {}),
-                **({"html_path": s.html_path} if s.html_path else {}),
-                **({"regenerate": True} if s.regenerate else {}),
-            }
-            if not s.clip_path and s.resolved_scene_type == "still" and not s.animate:
-                item.update(zoom_direction="in", zoom_amount=1.06)
-            scenes_out.append(item)
-        return {
-            "format": "music_video",
-            **self._plan_carry_through(stills_only=stills_only),
-            "voice_speed": 1.0,
-            "audio_path": self.song,
-            "audio_supplied": True,
-            **({"captions": "skip"} if self.captions is False else {}),
-            "animate_opening_s": 0.0,
-            "scenes": scenes_out,
-        }
+# --------------------------------------------------------------- Plan projection
+# Every Brief and BriefScene field is in exactly one class; tests/test_plan_projection.py fails
+# on a field in none. CARRIED: copied into the plan under the same name. TRANSFORMED: field ->
+# what to_plan_skeleton (or, where named, the planner) makes of it. REVIEW_ONLY: field -> why
+# production never needs it in the plan.
+
+BRIEF_CARRIED = ("aspect", "voice", "brand", "words_path", "headline", "visual_style", "animate_resolution")
+BRIEF_TRANSFORMED = {
+    "format": "format, written only for music_video",
+    "song_path": "audio_path + audio_supplied (music_video)",
+    "audio_path": "audio_path + audio_supplied",
+    "captions": "captions: skip when false",
+    "voice_speed": "voice_speed: 1.0 for music_video, 1.15 for supplied narration with no explicit speed",
+    "voice_prompt": "voice_prompt, voiceover_ad only",
+    "pronunciations": "pronunciations, voiceover_ad only",
+    "animate_opening_s": "animate_opening_s (0.0 for music_video) and animate on the stills that start inside it",
+    "timing": "estimate_wps x speed place each scene for animate_opening_s; handle_s is review-only",
+    "character_reference": "reference: true on character scenes, voiceover_ad only",
+    "assets": "character_image, product_image and reference: true on character scenes (planner)",
+    "script": "scenes",
+}
+BRIEF_REVIEW_ONLY = {
+    "goal": "what the video is for; storyboard, validate and coverage read it",
+    "concept_name": "storyboard label",
+    "name": "storyboard label",
+    "title": "storyboard label",
+    "concept_id": "storyboard label",
+    "references": "gate input; coverage and the reference gates read it from the source brief",
+    "reference_decisions": "audit record of resolved reference gates, read from the source brief",
+    "narration_locked": "marks pacing advisories in storyboard review",
+    "success_criteria": "authoring note, read by nothing",
+}
+SCENE_CARRIED = ("index", "shot_type", "generation_method", "vo_text", "aspect", "still_path", "clip_path", "motion_style", "html_path", "regenerate")
+SCENE_TRANSFORMED = {
+    "scene_type": "scene_type; animation when the opening auto-animates the scene",
+    "prompt": "prompt; music_video falls back to the lyric",
+    "lyric": "prompt fallback (music_video)",
+    "animate": "animate + motion_prompt; voiceover_ad also animates stills that start inside animate_opening_s, unless made outside Parallax",
+    "motion_prompt": "motion_prompt, falling back to prompt, when the scene animates",
+    "image_refs": "reference_images",
+    "clip_in_s": "clip_trim_start_s",
+    "start_s": "duration_s; in voiceover_ad also where the scene sits against animate_opening_s",
+    "end_s": "duration_s; voiceover_ad measures it from the previous end_s",
+    "framing": "punch_in; unset alternates between adjacent shots from one source",
+    "scene_id": "clip_path: the planner wires imported Scene_NN media",
+    "takes": "clip_path: the planner picks the preferred imported take",
+}
+SCENE_REVIEW_ONLY = {
+    "purpose": "storyboard label",
+    "brand_ref": "legacy; folded into references and refs when the brief loads",
+    "refs": "gate input; coverage and the reference gates read it from the source brief",
+    "pause_after_s": "counted in the storyboard timing estimate only; the render inserts no pause (narration is one continuous track)",
+    "on_screen_text": "storyboard copy; not burned into video",
+    "storyboard_id": "storyboard presentation",
+    "storyboard_title": "storyboard presentation",
+    "storyboard_kicker": "storyboard presentation",
+    "storyboard_treatment": "storyboard presentation",
+}
+
+# Key order of a plan scene, fixed so a regenerated plan.yaml diffs cleanly against the last one.
+_SCENE_KEY_ORDER = ("index", "shot_type", "scene_type", "generation_method", "punch_in", "vo_text", "prompt", "duration_s", "animate", "motion_prompt", "aspect",
+                    "reference_images", "reference", "still_path", "clip_path", "clip_trim_start_s", "motion_style", "html_path", "regenerate",
+                    "zoom_direction", "zoom_amount")
+
+
+def _set(**fields: Any) -> dict[str, Any]:
+    """Only the fields that have a value: an unset key stays out of the plan."""
+    return {name: value for name, value in fields.items() if value}
+
+
+def _carried(model: BaseModel, names: tuple[str, ...]) -> dict[str, Any]:
+    """CARRIED fields under their own names: required ones always, optional ones when set."""
+    fields = type(model).model_fields
+    return {name: value for name in names if (value := getattr(model, name)) or fields[name].is_required()}

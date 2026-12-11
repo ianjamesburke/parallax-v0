@@ -405,13 +405,18 @@ def _archive_existing_asset(canonical: Path, assets_dir: Path) -> Path | None:
     return archived
 
 
+def _styled(prompt: str, settings: Settings) -> str:
+    """The prompt sent to an image or video model: the scene's own, then the plan's shared visual_style."""
+    return f"{prompt}\n\nVisual style: {settings.visual_style}" if settings.visual_style else prompt
+
+
 def _generate_one_still(s: dict[str, Any], settings: Settings, state: PipelineState, plan: dict[str, Any]) -> str:
     """Generate (with retry) one still for scene `s`. Thread-safe. Returns normalized still path."""
     from .openrouter import generate_image
     from .stills import AspectMismatchError, check_aspect, normalize_aspect
 
     idx = s["index"]
-    prompt = s.get("prompt", "")
+    prompt = _styled(s.get("prompt", ""), settings)
     scene_aspect = s.get("aspect", settings.aspect)
     scene_image_model = s.get("image_model") or settings.image_model
 
@@ -476,7 +481,6 @@ def stage_stills(plan: dict[str, Any], settings: Settings, state: PipelineState)
     scenes_raw: list[dict[str, Any]] = plan.get("scenes", [])
     still_count = sum(1 for s in scenes_raw if s.get("scene_type") != "motion_graphic" and not s.get("clip_path"))
     _log(settings, f"generating {still_count} stills — image_model={settings.image_model} aspect={settings.aspect}")
-    _warn_unknown_scene_fields(scenes_raw)
     Path(state.stills_dir).mkdir(exist_ok=True)
 
     # Phase 1: categorize — reuse vs. generate
@@ -625,9 +629,9 @@ def _animate_one_scene(
     if not still or not Path(still).exists():
         raise RuntimeError(f"scene {s.index}: no valid still for animation")
 
-    motion_prompt = s.motion_prompt or s.prompt or (
+    motion_prompt = _styled(s.motion_prompt or s.prompt or (
         "Subtle cinematic motion, gentle camera drift. Keep the scene stable and beautiful."
-    )
+    ), settings)
     end_frame = s.end_frame_path
     if end_frame and not Path(end_frame).exists():
         end_frame = None
@@ -1802,37 +1806,6 @@ def stage_finalize(plan: dict[str, Any], settings: Settings, state: PipelineStat
 # Helpers used by stage_stills + stage_align (lifted from produce.py)
 # --------------------------------------------------------------------------
 
-_KNOWN_SCENE_FIELDS = {
-    "index", "shot_type", "vo_text", "prompt",
-    "still_path", "reference", "reference_images", "scene_type",
-    "motion_style", "html_path",
-    "animate", "motion_prompt", "clip_path", "animate_resolution",
-    "end_frame_path",
-    # Per-scene model overrides (image_model / video_model / voice_model
-    # win over plan-level defaults).
-    "image_model", "video_model", "voice_model",
-    # Per-scene speed override — applied uniformly across the run. See
-    # stage_speed_adjust for how mixed values are rejected.
-    "voice_speed",
-    # video_references: character/style reference images passed to OpenRouter as
-    # input_references for text-to-video consistency. Only effective when there is
-    # no still_path driving frame_images (i.e. pure text-to-video scenes). Distinct
-    # from reference_images, which is the image-gen still-frame reference field.
-    "video_references",
-    "zoom_direction", "zoom_amount", "punch_in",
-    # Per-scene aspect override — defaults to plan.aspect when absent.
-    "aspect",
-    # Transitions — per-scene entry transition (xfade). None = hard cut.
-    "transition", "transition_duration_s",
-    # Timing overrides — null/absent = derive from VO. Future graphical editor writes here.
-    "duration_s", "start_offset_s", "fade_in_s", "fade_out_s",
-    # Clip trim — seek into and/or limit the source clip window.
-    "clip_trim_start_s", "clip_trim_end_s",
-    # Explicit re-generation signal — cleared by produce before stages run.
-    "regenerate",
-}
-
-
 # Human-readable orientation descriptor by aspect — feeds the stern retry
 # prefix when an image model returns the wrong aspect on the first try.
 _ASPECT_STERN_DESCRIPTOR: dict[str, str] = {
@@ -1868,17 +1841,6 @@ def _scene_to_dict(s: SceneRuntime) -> dict[str, Any]:
     None values must be filtered to preserve that contract.
     """
     return {k: v for k, v in asdict(s).items() if v is not None}
-
-
-def _warn_unknown_scene_fields(scenes_raw: list[dict[str, Any]]) -> None:
-    for s in scenes_raw:
-        unknown = set(s.keys()) - _KNOWN_SCENE_FIELDS
-        if unknown:
-            print(
-                f"  [WARNING] scene {s.get('index', '?')}: unrecognized fields "
-                f"(will be silently ignored): {', '.join(sorted(unknown))}",
-                flush=True,
-            )
 
 
 def _apply_timing_overrides(aligned: list[dict[str, Any]], scenes_raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
