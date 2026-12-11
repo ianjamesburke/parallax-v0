@@ -108,12 +108,13 @@ These work with no key and no provider calls:
 
 - `parallax storyboard`: storyboard packages, HTML previews, optional PDF.
 - `parallax ingest`: local WhisperX transcription with word timestamps (the first run may download model weights).
+- `parallax analyze`: cut times and spoken words of a finished video (same local transcription; only `--visual` calls a provider).
 - `parallax cut`: script-anchored clip assembly, caption burn, and XML editor export when `--audio`/`--words`, `--plan-only`, `--from-manifest`, or a cached voiceover is used (only uncached TTS synthesis uses `OPENROUTER_API_KEY`).
 - `parallax video ...` local tools: `assemble` clips with voiceover and captions, `ken-burns`, `text-overlay`, `app-screen`, `end-card`, `diagram`, and `motion --from-spec` / `--from-html` re-renders.
 - `parallax export editor`: an xmeml v4 and FCPXML 1.10 timeline, assets, and SRT captions for Premiere, Resolve, and Final Cut (`produce` also writes this to `parallax/output/vN/editor/` after every run).
 - `parallax validate`, `plan`, `guide`, and `schema`.
 
-Anything that generates with a provider (`produce`, `image generate`, `video animate`, `audio voiceover`, or `cut` when synthesizing a new TTS voiceover) needs the key, and so does `credits`.
+Anything that calls a provider (`produce`, `image generate`, `video animate`, `audio voiceover`, `analyze --visual`, `ingest --visual`, or `cut` when synthesizing a new TTS voiceover) needs the key, and so does `credits`.
 
 For dry runs of the paid pipeline without spending: `export PARALLAX_TEST_MODE=1` — the pipeline produces stub PNGs / mp4s / mp3s end-to-end with no network calls.
 
@@ -141,7 +142,9 @@ parallax produce --folder ./my-project --plan ./my-project/parallax/scratch/plan
 parallax produce --folder ./my-project --brief ./my-project/brief.yaml
 ```
 
-Paid commands (`produce`, `image generate`, `image analyze`, `video animate`, `audio voiceover`) print their estimated cost before the provider call and then proceed. There is no approval step or budget file; watch the estimate, and set a limit on your OpenRouter key as your own backstop. `PARALLAX_TEST_MODE=1` spends nothing.
+To cut at exact times (for example to match a reference ad), set `start_s` and `end_s` on every scene of a voiceover brief, or on none. Scenes tile the video from 0 and the picture cuts on those times. The narration plays through as one track and is never moved or trimmed: a scene may have an empty `vo_text`, and `produce` stops with the fixes if the narration runs past the last `end_s`. See `parallax guide voiceover_broll` (`cut_times`).
+
+Paid commands (`produce`, `image generate`, `image analyze`, `video animate`, `audio voiceover`, `analyze --visual`, `ingest --visual`) print their estimated cost before the provider call and then proceed. There is no approval step or budget file; watch the estimate, and set a limit on your OpenRouter key as your own backstop. `PARALLAX_TEST_MODE=1` spends nothing.
 
 Iterate by editing `plan.yaml` between runs. Lock approved stills with `still_path:`, audio with `audio_path:` + `words_path:`, animated clips with `clip_path:` — locked assets are reused and only changed scenes regenerate. Per-scene `aspect:` overrides the brief-level value when a single scene needs a different shape.
 
@@ -160,7 +163,18 @@ Index existing footage into a searchable JSON:
 ```sh
 parallax ingest ./clips/                # writes clips/index.json with per-clip word timestamps
 parallax ingest video.mov --estimate    # dry-run cost report
+parallax ingest ./clips/ --visual       # paid: also splits each video clip into shots and describes each one
 ```
+
+Read what a finished video is made of (a reference ad, supplied footage, or a Parallax render):
+
+```sh
+parallax analyze ad.mp4                 # writes ad.analysis.json: source facts, word timestamps, and one entry per shot
+parallax analyze ad.mp4 --visual        # paid: each shot also gets a description, shot size, imagery (live action, 3D animation, 2D illustration, motion graphics, screen recording), on-screen text, has_person, has_brand
+parallax schema analysis                # JSON Schema of the file
+```
+
+The file holds observable facts only. `shots` are split at detected cuts (ffmpeg scene score above 0.25; a flash or dissolve counts as one cut), and each shot's `text` is the words spoken inside it. `--visual` sends one or two frames per shot to a vision model, about $0.001 per shot.
 
 Generate a standalone image or analyze an existing one:
 
@@ -176,7 +190,7 @@ Other commands: `parallax usage`, `parallax credits`, `parallax log <run|latest|
 
 ### Motion graphics styles
 
-`scene_type: motion_graphic` supports a schema-constrained HTML/SVG + GSAP motion-graphics renderer (`src/parallax/motion_primitives.py`) with five built-in style presets (`flat-explainer`, `neo-brutal`, `glass-ui`, `editorial-clinical`, `kinetic-type`) alongside the zero-spend PIL primitives (`app-screen`, `end-card`, `diagram`, `text-overlay`). The LLM (`google/gemini-2.5-flash`) emits a compact JSON `SceneSpec` (`<out>.spec.json`) which Python deterministically compiles into centered, caption-safe `1080x1920` HTML/SVG + GSAP (`#safe-stage` `940x1240` inside `x=70..1010, y=80..1320 < 1344`):
+`scene_type: motion_graphic` supports a schema-constrained HTML/SVG + GSAP motion-graphics renderer (`src/parallax/motion_primitives.py`) with five built-in style presets (`flat-explainer`, `neo-brutal`, `glass-ui`, `editorial-clinical`, `kinetic-type`) alongside the zero-spend PIL primitives (`app-screen`, `end-card`, `diagram`, `text-overlay`). The LLM (`google/gemini-3.8-flash`) emits a compact JSON `SceneSpec` (`<out>.spec.json`) which Python deterministically compiles into centered, caption-safe `1080x1920` HTML/SVG + GSAP (`#safe-stage` `940x1240` inside `x=70..1010, y=80..1320 < 1344`):
 
 ```sh
 parallax video motion --list-styles

@@ -39,7 +39,7 @@ def image_generate(
 def image_analyze(
     path: str = typer.Argument(..., help="Image file to analyze."),
     question: Optional[str] = typer.Argument(default=None, help="Optional question or instruction. Default: describe the image."),
-    model: str = typer.Option("google/gemini-2.5-flash-preview", "--model", help="Vision model ID or alias."),
+    model: Optional[str] = typer.Option(None, "--model", help="OpenRouter vision model ID. Default: the built-in vision model, named in the cost estimate line."),
 ) -> int:
     """Describe an image with a vision model. Spends money; prints the estimated cost first."""
     return _run_analyze(SimpleNamespace(
@@ -165,12 +165,13 @@ def _run_generate(args) -> int:
 
 def _run_analyze(args) -> int:
     from pathlib import Path
-    from ..openrouter import analyze_image
+    from ..openrouter import VISION_MODEL, analyze_image
     from ..preflight import print_estimate
 
+    model = args.model or VISION_MODEL
     try:
-        print_estimate(f"image analyze --model {args.model}", VISION_CALL_ESTIMATE_USD)
-        result = analyze_image(Path(args.path), question=args.question, model=args.model)
+        print_estimate(f"image analyze --model {model}", VISION_CALL_ESTIMATE_USD)
+        result = analyze_image(Path(args.path), question=args.question, model=model)
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

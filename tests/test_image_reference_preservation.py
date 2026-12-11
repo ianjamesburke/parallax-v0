@@ -15,7 +15,7 @@ from parallax.openrouter import image
 def requests(monkeypatch):
     bodies = []
     monkeypatch.setattr(image, "_check_key", lambda: None)
-    monkeypatch.setattr(image, "describe_reference", lambda path: "")
+    monkeypatch.setattr(image, "describe_reference", lambda path: "a character sheet")
     monkeypatch.setattr(image, "note_billed_cost", lambda data: None)
     monkeypatch.setattr(image, "note_generation_id", lambda value: None)
 

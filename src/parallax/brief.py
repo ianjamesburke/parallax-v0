@@ -66,6 +66,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 _ALLOWED_ASPECTS = ("9:16", "16:9", "1:1", "4:3", "3:4")
+GenerationMethod = Literal["still", "image_to_video", "direct_clip", "external", "local_graphic", "provided"]
 PUNCH_IN_ZOOM = 1.25  # music_video punch-in crop between adjacent shots from one source
 
 
@@ -173,7 +174,7 @@ class BriefScene(BaseModel):
     index: int
     scene_id: str | None = None
     purpose: Literal["establish", "action", "reaction", "product_ui", "proof", "transition", "cta"] | None = None
-    generation_method: Literal["still", "image_to_video", "direct_clip", "external", "local_graphic", "provided"] | None = None
+    generation_method: GenerationMethod | None = None
     brand_ref: BrandRef = Field(default_factory=BrandRef)
     refs: list[str] = Field(default_factory=list)
     takes: list[Take] = Field(default_factory=list)
@@ -191,7 +192,8 @@ class BriefScene(BaseModel):
     motion_style: str | None = None  # HTML/SVG + GSAP motion style preset name (for motion_graphic scenes)
     html_path: str | None = None  # generated or authored HTML motion scene path
     on_screen_text: str | None = None  # storyboard copy; not automatically burned into video
-    # music_video only: time-based scenes cut on the song clock, not on narration.
+    # Declared cut times. music_video: required, on the song clock. voiceover_ad: optional, on every
+    # scene or none; the picture cuts at these times and the narration plays through unmoved.
     start_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     end_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     lyric: str | None = None  # lyric sung during this scene (storyboard + review only; captions come from lyrics.json)
@@ -321,6 +323,11 @@ class Brief(BaseModel):
         return self.format or ("music_video" if self.song_path else "voiceover_ad")
 
     @property
+    def timed(self) -> bool:
+        """Scenes declare start_s/end_s: always for music_video, all-or-none for voiceover_ad."""
+        return bool(self.script.scenes) and self.script.scenes[0].start_s is not None
+
+    @property
     def song(self) -> str | None:
         return self.song_path or (self.audio_path if self.resolved_format == "music_video" else None)
 
@@ -339,24 +346,25 @@ class Brief(BaseModel):
     @model_validator(mode="after")
     def _format_rules(self):
         scenes = self.script.scenes
-        if self.resolved_format != "music_video":
-            timed = [s.scene_id for s in scenes if s.start_s is not None or s.end_s is not None]
-            if timed:
-                raise ValueError(f"start_s/end_s are music_video scene fields ({', '.join(timed[:3])}); set format: music_video or remove them")
+        music_video = self.resolved_format == "music_video"
+        if music_video:
+            if not self.song:
+                raise ValueError("format: music_video needs song_path (the song file, relative to the project folder)")
+            spoken = [s.scene_id for s in scenes if s.vo_text.strip()]
+            if spoken:
+                raise ValueError(f"music_video scenes use lyric, not vo_text ({', '.join(spoken[:3])}); nothing is synthesized. Move the text to lyric.")
+        elif all(s.start_s is None and s.end_s is None for s in scenes):
             return self
-        if not self.song:
-            raise ValueError("format: music_video needs song_path (the song file, relative to the project folder)")
-        spoken = [s.scene_id for s in scenes if s.vo_text.strip()]
-        if spoken:
-            raise ValueError(f"music_video scenes use lyric, not vo_text ({', '.join(spoken[:3])}); nothing is synthesized. Move the text to lyric.")
         previous_end = 0.0
         for s in scenes:
             if s.start_s is None or s.end_s is None:
-                raise ValueError(f"{s.scene_id}: music_video scenes need start_s and end_s (run `parallax segment`)")
+                if music_video:
+                    raise ValueError(f"{s.scene_id}: music_video scenes need start_s and end_s (run `parallax segment`)")
+                raise ValueError(f"{s.scene_id}: needs both start_s and end_s. Cut times go on every scene or on none; add them here or remove start_s/end_s from the other scenes")
             if s.end_s <= s.start_s:
                 raise ValueError(f"{s.scene_id}: end_s {s.end_s} must be after start_s {s.start_s}")
             if abs(s.start_s - previous_end) > 0.011:
-                raise ValueError(f"{s.scene_id}: start_s {s.start_s} must equal the previous scene's end_s {previous_end} (scenes tile the song with no gaps or overlaps)")
+                raise ValueError(f"{s.scene_id}: start_s {s.start_s} must equal the previous scene's end_s {previous_end} (scenes tile the {'song' if music_video else 'video'} with no gaps or overlaps)")
             previous_end = s.end_s
         return self
 
@@ -459,17 +467,18 @@ class Brief(BaseModel):
                         f"scene {scene.index}: motion_graphic needs a locally rendered clip_path before planning. "
                         "Review the storyboard, render the graphic, then add its clip_path; AI generation is not supported for this scene type."
                     )
+        from .reference_gates import EXTERNAL_METHODS
         music_video = self.resolved_format == "music_video"
         audio = self.song if music_video else self.audio_path
-        # voiceover_ad has no measured timing yet. Estimate each scene's start from the configured
+        # A voiceover_ad scene starts at its declared cut time, else at an estimate from the configured
         # words/s and voice speed, which is deliberately conservative: every still beginning inside
-        # animate_opening_s is animated unless the author wrote animate: false. music_video never
-        # auto-animates (that would spend).
+        # animate_opening_s is animated unless the author wrote animate: false. A scene made outside
+        # Parallax is never auto-animated, and music_video never is (that would spend).
         cursor = 0.0
         scenes_out = []
         for s, framing in zip(self.script.scenes, self.music_video_framings()):
             explicit_false = "animate" in s.model_fields_set and not s.animate
-            auto = not music_video and self.aspect == "9:16" and cursor < self.animate_opening_s and not explicit_false and s.resolved_scene_type == "still" and s.generation_method not in ("direct_clip", "external")
+            auto = not music_video and self.aspect == "9:16" and cursor < self.animate_opening_s and not explicit_false and s.resolved_scene_type == "still" and s.generation_method not in EXTERNAL_METHODS
             animate = s.animate or auto
             item = {
                 **_carried(s, SCENE_CARRIED),
@@ -478,20 +487,22 @@ class Brief(BaseModel):
                        reference=not music_video and self.character_reference and s.shot_type == "character"),
                 **({"motion_prompt": s.motion_prompt or s.prompt} if animate else {}),
             }
+            if self.timed:
+                # voiceover_ad measures from the previous end_s so each cut lands on its declared time.
+                item["duration_s"] = round(s.end_s - (s.start_s if music_video else cursor), 3)  # type: ignore[operator]
             if music_video:
-                item["duration_s"] = round(float(s.end_s) - float(s.start_s), 3)  # type: ignore[arg-type]
                 item.update(_set(punch_in=framing == "punch_in" and PUNCH_IN_ZOOM))
                 if not s.clip_path and s.resolved_scene_type == "still" and not s.animate:
                     item.update(zoom_direction="in", zoom_amount=1.06)  # a still gets a slow 6% push-in
             scenes_out.append({key: item[key] for key in sorted(item, key=_SCENE_KEY_ORDER.index)})
-            cursor += max(.5, len(s.vo_text.split()) / (self.timing.estimate_wps * self.timing.speed))
+            cursor = s.end_s if self.timed else cursor + max(.5, len(s.vo_text.split()) / (self.timing.estimate_wps * self.timing.speed))  # type: ignore[assignment]
         return {
             **_set(format=music_video and "music_video", stills_only=stills_only),
             **_carried(self, BRIEF_CARRIED),
             # music_video synthesizes nothing: the song plays untouched at 1.0x.
             **({} if music_video else _set(voice_prompt=self.voice_prompt, pronunciations=self.pronunciations)),
             "voice_speed": 1.0 if music_video else self.voice_speed if "voice_speed" in self.model_fields_set or not self.audio_path else 1.15,
-            **_set(audio_path=audio, audio_supplied=bool(audio), captions=music_video and self.captions is False and "skip"),
+            **_set(audio_path=audio, audio_supplied=bool(audio), captions=self.captions is False and "skip"),
             "animate_opening_s": 0.0 if music_video else self.animate_opening_s,
             "scenes": scenes_out,
         }
@@ -520,12 +531,12 @@ class Brief(BaseModel):
 # what to_plan_skeleton (or, where named, the planner) makes of it. REVIEW_ONLY: field -> why
 # production never needs it in the plan.
 
-BRIEF_CARRIED = ("aspect", "voice", "brand", "words_path", "headline", "visual_style")
+BRIEF_CARRIED = ("aspect", "voice", "brand", "words_path", "headline", "visual_style", "animate_resolution")
 BRIEF_TRANSFORMED = {
     "format": "format, written only for music_video",
     "song_path": "audio_path + audio_supplied (music_video)",
     "audio_path": "audio_path + audio_supplied",
-    "captions": "captions: skip when false, music_video only",
+    "captions": "captions: skip when false",
     "voice_speed": "voice_speed: 1.0 for music_video, 1.15 for supplied narration with no explicit speed",
     "voice_prompt": "voice_prompt, voiceover_ad only",
     "pronunciations": "pronunciations, voiceover_ad only",
@@ -544,21 +555,19 @@ BRIEF_REVIEW_ONLY = {
     "references": "gate input; coverage and the reference gates read it from the source brief",
     "reference_decisions": "audit record of resolved reference gates, read from the source brief",
     "narration_locked": "marks pacing advisories in storyboard review",
-    "success_criteria": "authoring note; nothing reads it",
-    "animate_resolution": "declared but not applied: the plan's animate_resolution is never filled from it",
+    "success_criteria": "authoring note, read by nothing",
 }
-SCENE_CARRIED = ("index", "shot_type", "vo_text", "aspect", "still_path", "clip_path", "motion_style", "html_path", "regenerate")
+SCENE_CARRIED = ("index", "shot_type", "generation_method", "vo_text", "aspect", "still_path", "clip_path", "motion_style", "html_path", "regenerate")
 SCENE_TRANSFORMED = {
     "scene_type": "scene_type; animation when the opening auto-animates the scene",
     "prompt": "prompt; music_video falls back to the lyric",
     "lyric": "prompt fallback (music_video)",
-    "animate": "animate + motion_prompt; voiceover_ad also animates stills that start inside animate_opening_s",
+    "animate": "animate + motion_prompt; voiceover_ad also animates stills that start inside animate_opening_s, unless made outside Parallax",
     "motion_prompt": "motion_prompt, falling back to prompt, when the scene animates",
-    "generation_method": "external and direct_clip are never auto-animated; coverage refuses to pay for an external scene",
     "image_refs": "reference_images",
     "clip_in_s": "clip_trim_start_s",
-    "start_s": "duration_s",
-    "end_s": "duration_s",
+    "start_s": "duration_s; in voiceover_ad also where the scene sits against animate_opening_s",
+    "end_s": "duration_s; voiceover_ad measures it from the previous end_s",
     "framing": "punch_in; unset alternates between adjacent shots from one source",
     "scene_id": "clip_path: the planner wires imported Scene_NN media",
     "takes": "clip_path: the planner picks the preferred imported take",
@@ -576,7 +585,7 @@ SCENE_REVIEW_ONLY = {
 }
 
 # Key order of a plan scene, fixed so a regenerated plan.yaml diffs cleanly against the last one.
-_SCENE_KEY_ORDER = ("index", "shot_type", "scene_type", "punch_in", "vo_text", "prompt", "duration_s", "animate", "motion_prompt", "aspect",
+_SCENE_KEY_ORDER = ("index", "shot_type", "scene_type", "generation_method", "punch_in", "vo_text", "prompt", "duration_s", "animate", "motion_prompt", "aspect",
                     "reference_images", "reference", "still_path", "clip_path", "clip_trim_start_s", "motion_style", "html_path", "regenerate",
                     "zoom_direction", "zoom_amount")
 

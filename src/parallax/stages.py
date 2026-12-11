@@ -1248,6 +1248,8 @@ def stage_align(plan: dict[str, Any], settings: Settings, state: PipelineState) 
     aligned = _apply_timing_overrides(aligned, plan.get("scenes", []))
     for s in aligned:
         _log(settings, f"  [{s['index']:02d}] {s.get('start_s', 0):.2f}s – {s.get('end_s', 0):.2f}s ({s.get('duration_s', 0):.2f}s)")
+    if aligned and all(raw_by_idx.get(s["index"], {}).get("duration_s") is not None for s in aligned):
+        _check_narration_fits(aligned[-1]["end_s"], float(words_payload["total_duration_s"]), float(plan.get("voice_speed", 1.0)), settings)
     state.aligned = aligned
     state.aligned_json = json.dumps(aligned)
     _report_opening_pacing(aligned, settings, "aligned narration timeline (including explicit overrides)",
@@ -1265,6 +1267,23 @@ def stage_align(plan: dict[str, Any], settings: Settings, state: PipelineState) 
     from .assembly import _scene_frame_budgets
     _scene_frame_budgets(aligned)
     return plan
+
+
+def _check_narration_fits(picture_s: float, narration_s: float, voice_speed: float, settings: Settings) -> None:
+    """Declared cut times (every scene pinned): the narration is one track that is never moved,
+    stretched or trimmed, so it must end by the last cut. A shorter narration is fine; the picture holds."""
+    import math
+    from .assembly import _ASSEMBLY_FPS
+    frame = 1.0 / _ASSEMBLY_FPS
+    if narration_s > picture_s + frame:
+        fit = math.ceil(voice_speed * narration_s / picture_s * 100) / 100
+        raise ValueError(
+            f"narration is {narration_s:.2f}s but the last scene ends at {picture_s:.2f}s, so {narration_s - picture_s:.2f}s of it "
+            f"would play after the picture. Narration is never trimmed. Fix one: extend the last scenes so the final end_s is at least "
+            f"{narration_s:.2f}s, shorten the script, or set voice_speed: {fit:.2f} (now {voice_speed:g})."
+        )
+    if narration_s < picture_s - frame:
+        _log(settings, f"narration ends at {narration_s:.2f}s; the picture holds to the last cut at {picture_s:.2f}s ({picture_s - narration_s:.2f}s with no narration)")
 
 
 def _align_music_video(plan: dict[str, Any], settings: Settings, state: PipelineState) -> dict[str, Any]:

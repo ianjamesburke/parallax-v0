@@ -715,10 +715,10 @@ class TestIngest:
     def test_visual_exits_1(self, monkeypatch, tmp_path, capsys):
         import parallax.ingest as ingest_mod
         monkeypatch.setattr(ingest_mod, "ingest",
-                            lambda *a, **kw: (_ for _ in ()).throw(NotImplementedError))
+                            lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("vision call failed for shot 3")))
         rc = cli.main(["ingest", str(tmp_path), "--visual"])
         assert rc == 1
-        assert "--visual is not implemented" in capsys.readouterr().err
+        assert "vision call failed for shot 3" in capsys.readouterr().err
 
     def test_happy_path(self, monkeypatch, tmp_path, capsys):
         import parallax.ingest as ingest_mod

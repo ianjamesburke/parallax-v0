@@ -49,7 +49,7 @@ _BRIEF = {
         "note": "No command parses a script file; the operator maps it into brief.yaml by this rule.",
         "headline": "A labeled Headline:/H: section becomes top-level `headline`: opening on-screen text, never spoken, never in vo_text. It is fully opaque on frame 0 by default; use `headline_fade_in_s` only for an explicit override.",
         "narration": "Body text becomes scene `vo_text`, split across scenes at word boundaries; the scenes' vo_text joined in order must equal the body text exactly. Do not paraphrase.",
-        "direction_only_beats": "voiceover_ad only (music_video scenes are time-based; see `parallax guide music_video`). A beat with direction but no narration cannot be its own scene. vo_text is required; an empty vo_text passes the schema but alignment gives that scene about 0.05s, and a brief has no duration field. Split a neighboring scene's vo_text at a word boundary to give the beat narration, or pin duration_s by hand in plan.yaml after planning.",
+        "direction_only_beats": "voiceover_ad only (music_video scenes are time-based; see `parallax guide music_video`). Without cut times, a beat with direction but no narration cannot be its own scene: an empty vo_text passes the schema but alignment gives that scene about 0.05s. Declare cut times (start_s/end_s on every scene; `parallax guide voiceover_broll`, cut_times) and leave its vo_text empty, or split a neighboring scene's vo_text at a word boundary to give the beat narration.",
         "direction": "Visual direction is authored into scene `prompt` (and `motion_prompt` for animation). On-screen copy goes in `on_screen_text`.",
     },
     "brief_fields": {

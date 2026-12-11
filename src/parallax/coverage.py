@@ -3,7 +3,6 @@
 Local and deterministic: no network, no model calls. `report` is shown by `parallax check`;
 `produce` and standalone paid generation refuse to call a provider while its status is `blocked`.
 A reference still marked missing blocks only paid video for a scene that uses it; review stills still generate.
-A scene whose generation_method says its media comes from outside blocks any run that would pay to generate it.
 """
 from __future__ import annotations
 
@@ -51,12 +50,11 @@ def _file(id: str, kind: str, path: str, root: Path, scenes: list[int] | None, r
             "severity": "ok" if probe == "ok" else "error", "remedy": "" if probe == "ok" else remedy}
 
 
-def report(brief: Brief, folder: str | Path, paid_video: Collection[int] = (), paid_stills: Collection[int] = ()) -> dict:
+def report(brief: Brief, folder: str | Path, paid_video: Collection[int] = ()) -> dict:
     """List each declared asset with its probe result, severity and remedy. `scenes: null` means project-wide.
 
-    `paid_video` / `paid_stills`: scene indexes this invocation will pay to animate / to draw.
-    A reference not yet supplied is an error only when a paid_video scene uses it; a scene
-    marked as externally made is an error when it is in either.
+    `paid_video`: scene indexes this invocation will pay to animate. A reference not yet
+    supplied is an error only when one of those scenes uses it.
     """
     root = Path(folder).expanduser().resolve()
     rows: list[dict] = []
@@ -84,15 +82,6 @@ def report(brief: Brief, folder: str | Path, paid_video: Collection[int] = (), p
                          "probe": probe, "severity": "error" if paying else "warning", "remedy": fix})
         else:
             rows.extend(_file(ref.id, ref.kind, path, root, scenes, fix) for path in ref.paths)
-    from .reference_gates import EXTERNAL_METHODS, _PRODUCT_TERMS
-    for scene in brief.script.scenes:
-        if scene.generation_method in EXTERNAL_METHODS and scene.index in {*paid_video, *paid_stills}:
-            rows.append({"id": scene.scene_id, "kind": "scene_media", "required": True, "scenes": [scene.index], "path": None,
-                         "probe": f"not supplied: generation_method is {scene.generation_method}, so Parallax will not pay to generate it",
-                         "severity": "error",
-                         "remedy": f"Supply the media: `parallax assets import --folder {root} --from MEDIA_DIR` wires a clip named {scene.scene_id}, "
-                                   "or set the scene's clip_path or still_path in brief.yaml. If Parallax should generate this scene, "
-                                   "set its generation_method to still or image_to_video."})
     brand = brief.brand or {}
     screens = brand.get("app_screens")
     declared = [("logo", brand.get("logo")), ("logo_on_dark", brand.get("logo_on_dark")),
@@ -102,6 +91,7 @@ def report(brief: Brief, folder: str | Path, paid_video: Collection[int] = (), p
         if isinstance(value, str) and value.strip() and not value.strip().startswith(("data:", "<svg")):
             rows.append(_file(f"brand.{key}", "brand", value.strip(), root, None,
                               f"Put a readable file at {value.strip()} (relative to {root}) or remove brand.{key} from brief.yaml."))
+    from .reference_gates import _PRODUCT_TERMS
     text = " ".join([brief.goal, *(f"{s.prompt} {s.on_screen_text or ''}" for s in brief.script.scenes)])
     if _PRODUCT_TERMS.search(text) and not any(r["kind"] in _BRAND_KINDS for r in rows):
         rows.append({"id": "brand", "kind": "logo", "required": False, "scenes": None, "path": None, "probe": "not declared", "severity": "warning",
@@ -134,9 +124,9 @@ def _load(brief_path: str | Path) -> Brief:
         raise ValueError(f"coverage cannot be checked: brief {brief_path} is missing or invalid ({exc}). Fix or restore it.") from exc
 
 
-def project_report(brief_path: str | Path, folder: str | Path, paid_video: Collection[int] = (), paid_stills: Collection[int] = ()) -> dict:
+def project_report(brief_path: str | Path, folder: str | Path, paid_video: Collection[int] = ()) -> dict:
     """`report` for a brief on disk. Raises ValueError naming the brief when it cannot be read."""
-    return report(_load(brief_path), folder, paid_video, paid_stills)
+    return report(_load(brief_path), folder, paid_video)
 
 
 def standalone_refusal(dest: Path, *, video: bool) -> str | None:
