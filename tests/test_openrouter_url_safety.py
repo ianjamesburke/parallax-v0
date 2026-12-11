@@ -148,6 +148,29 @@ def test_download_needing_auth_off_allowlist_is_refused_not_retried_with_key(mon
     assert len(net.gets) == 1 and "Authorization" not in net.gets[0][1]
 
 
+def test_redirect_from_openrouter_is_not_followed_so_the_key_never_reaches_its_target(monkeypatch):
+    import inspect
+
+    # Every credentialed request is a module-level httpx call that never asks to follow redirects.
+    assert inspect.signature(httpx.get).parameters["follow_redirects"].default is False
+    seen: list[httpx.Request] = []
+
+    def redirecting(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(302, headers={"Location": "https://evil.example/steal"})
+
+    def routed_get(url, **kwargs):
+        # Real httpx request and redirect handling over a fake transport, honouring what the caller asked for.
+        follow = kwargs.pop("follow_redirects", False)
+        with httpx.Client(transport=httpx.MockTransport(redirecting), follow_redirects=follow) as client:
+            return client.send(client.build_request("GET", url, headers=kwargs["headers"]))
+
+    monkeypatch.setattr(httpx, "get", routed_get)
+    for fetch in (_openrouter_get, _download_url):
+        assert fetch(POLL, timeout=1).status_code == 302
+    assert [(r.url.host, r.headers.get("Authorization")) for r in seen] == [("openrouter.ai", f"Bearer {KEY}")] * 2
+
+
 def test_refusal_messages_do_not_echo_query_tokens():
     with pytest.raises(UntrustedURLError) as exc:
         _openrouter_get("https://evil.example/x?token=SECRET123", timeout=1)

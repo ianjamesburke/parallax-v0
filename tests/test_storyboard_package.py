@@ -824,8 +824,7 @@ def test_write_package_with_no_pdf_skips_pdf_generation(tmp_path, capsys):
 def test_pdf_without_renderer_uses_builtin(tmp_path, capsys, monkeypatch):
     import parallax.storyboard_package as sbp
     folder, brief = _project(tmp_path)
-    monkeypatch.setattr(sbp.shutil, "which", lambda _: None)
-    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(sbp, "find_pdf_renderer", lambda: None)
     assert cli.main(["storyboard", "--folder", str(folder), "--brief", str(brief), "--pdf", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["pdf_renderer"] == "builtin"
