@@ -97,6 +97,17 @@ def test_narration_longer_than_the_picture_stops_with_both_lengths_and_fixes():
     assert "voice_speed: 1.36 (now 1.1)" in message  # ceil(1.1 * 8.0 / 6.5, 2 places): 8.0 * 1.1 / 1.36 = 6.47s fits
 
 
+def test_trailing_silence_past_the_last_cut_does_not_stop_the_run():
+    # Speech ends at 6.3 s inside the 6.5 s picture; the file runs to 6.9 s of silence.
+    plan = {**Brief.model_validate(_brief()).to_plan_skeleton()}
+    scenes = [stages.SceneRuntime(index=s["index"], shot_type="broll", vo_text=s["vo_text"], prompt=s["prompt"],
+                                  still_path="", aspect="9:16", duration_s=s["duration_s"]) for s in plan["scenes"]]
+    state = stages.PipelineState(scenes=scenes)
+    state.vo_result = {"words": _words(6.3), "total_duration_s": 6.9}
+    stages.stage_align(plan, SimpleNamespace(events=lambda kind, payload: None), state)
+    assert state.aligned[-1]["end_s"] == pytest.approx(6.5)
+
+
 def test_narration_shorter_than_the_picture_holds_and_is_logged():
     logs: list[str] = []
     aligned = _align(5.0, logs)
