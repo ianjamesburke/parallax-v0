@@ -74,6 +74,7 @@ from .image import (  # noqa: F401
     _image_real,
     _validate_refs,
     analyze_image,
+    describe_frames,
     describe_reference,
 )
 

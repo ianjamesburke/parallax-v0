@@ -1,6 +1,7 @@
 """Suite-wide safety rail: unit tests must never make real HTTP calls."""
 from __future__ import annotations
 
+import logging
 import os
 
 import httpx
@@ -24,6 +25,16 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "live" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _restore_parallax_logger():
+    """`cli.main` reconfigures the parallax logger (propagate=False), which blinds caplog in every later test."""
+    logger = logging.getLogger("parallax")
+    propagate, level, handlers = logger.propagate, logger.level, list(logger.handlers)
+    yield
+    logger.propagate, logger.handlers[:] = propagate, handlers
+    logger.setLevel(level)
 
 
 @pytest.fixture(autouse=True)

@@ -216,8 +216,8 @@ TOPICS: dict[str, dict] = {
         "summary": "Paid commands print their estimated cost first and then proceed. There is no approval step: watch the printed estimate. The OpenRouter key limit is your own backstop. Catalog prices are estimates.",
         "estimate_before_spending": [
             "`parallax models list` for per-image, per-second, and per-1k-character prices.",
-            "`parallax produce` prints a pre-flight cost table before paid work; locked scenes cost nothing. `image generate`, `image analyze`, `video animate`, and `audio voiceover` print `Estimated cost: ...` to stderr before the provider call.",
-            "`parallax ingest <path> --estimate` reports clip duration and transcription cost without transcribing.",
+            "`parallax produce` prints a pre-flight cost table before paid work; locked scenes cost nothing. `image generate`, `image analyze`, `video animate`, `audio voiceover`, `analyze --visual`, and `ingest --visual` print `Estimated cost: ...` to stderr before the provider call.",
+            "`parallax ingest <path> --estimate` reports clip duration and cost without transcribing; add `--visual` to include the per-shot vision estimate.",
         ],
         "track_actuals": {
             "parallax usage": "Recorded generation spend by model and session.",

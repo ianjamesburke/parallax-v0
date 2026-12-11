@@ -173,18 +173,24 @@ def test_ingest_writes_index(
     assert len(payload["clips"]) == 1
 
 
-def test_ingest_visual_flag_returns_error(
-    tmp_path: Path, fake_transcribe: list[dict], capsys: pytest.CaptureFixture
+def test_ingest_visual_describes_shots_of_video_clips_only(
+    tmp_path: Path, fake_transcribe: list[dict], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("PARALLAX_TEST_MODE", "1")
+    monkeypatch.setenv("PARALLAX_USAGE_LOG", str(tmp_path / "usage.ndjson"))
     clip_dir = tmp_path / "clips"
     clip_dir.mkdir()
     _make_silent_wav(clip_dir / "a.wav", 1.0)
+    subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=red:s=160x284:r=30:d=0.5", "-f", "lavfi", "-i", "color=c=blue:s=160x284:r=30:d=0.5",
+                    "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-pix_fmt", "yuv420p", str(clip_dir / "b.mp4")], check=True)
 
-    rc = cli.main(["ingest", str(clip_dir), "--visual"])
+    assert cli.main(["ingest", str(clip_dir), "--visual"]) == 0
 
-    assert rc == 1
-    err = capsys.readouterr().err
-    assert "--visual is not implemented" in err
+    audio, video = json.loads((clip_dir / "index.json").read_text())["clips"]
+    assert "shots" not in audio
+    assert [shot["index"] for shot in video["shots"]] == [1, 2]
+    assert video["shots"][0]["text"] == "hi" and "test-mode stub" in video["shots"][0]["visual"]["description"]
 
 
 def test_ingest_empty_dir_errors(

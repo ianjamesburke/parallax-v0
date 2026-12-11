@@ -195,6 +195,38 @@ def analyze_image(
     return (content or "").strip()
 
 
+# Verified 2026-12-10 by a live call: returns JSON that validates against a pydantic-generated strict schema.
+_SHOT_DESCRIBE_MODEL = "google/gemini-3.1-flash-lite"
+
+
+def describe_frames(frames: list[Path], prompt: str, schema: dict, *, model: str = _SHOT_DESCRIBE_MODEL) -> str:
+    """Send frames to a vision model and return its reply as JSON text constrained to `schema`.
+
+    Raises on any API failure; the caller validates the JSON against its own model.
+    """
+    import base64
+
+    _check_key()
+    images = [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(f.read_bytes()).decode('ascii')}"}}
+        for f in frames
+    ]
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, *images]}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}},
+    }
+    resp = _post("/chat/completions", body, timeout=60.0)
+    _raise_for_credits_or_status(resp)
+    data = resp.json()
+    note_billed_cost(data)
+    note_generation_id(data.get("id"))
+    content = (data.get("choices") or [{}])[0].get("message", {}).get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError(f"OpenRouter {model} returned no JSON content: {str(data)[:300]}")
+    return content
+
+
 def _image_real(
     prompt: str, spec: ModelSpec, refs: list[Path], out_dir: Path | None,
     *, aspect_ratio: str | None = None, out_file: Path | None = None,

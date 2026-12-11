@@ -18,6 +18,10 @@ _VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
 log = logging.getLogger("parallax.audio")
 
 
+class NoWordsError(RuntimeError):
+    """Transcription ran and heard no words (silence, music, or ambience)."""
+
+
 def transcribe_words(input_path: str, out_path: str, words: list[dict] | None = None) -> list[dict]:
     """Transcribe audio or video to word-level timestamps.
 
@@ -42,7 +46,7 @@ def transcribe_words(input_path: str, out_path: str, words: list[dict] | None = 
         words = whisper_backend.transcribe_wav(tmp_audio, label=Path(input_path).name)
 
         if not words:
-            raise RuntimeError(f"transcribe_words: produced 0 words for {input_path}")
+            raise NoWordsError(f"transcribe_words: produced 0 words for {input_path}")
 
         total = words[-1]["end"]
         log.info("transcribe_words: %d words, span %.2f–%.2fs", len(words), words[0]["start"], total)

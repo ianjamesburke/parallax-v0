@@ -25,6 +25,7 @@ def register_produce(app: typer.Typer) -> None:
     app.command("plan")(_plan_cmd)
     app.command("storyboard")(_storyboard_cmd)
     app.command("ingest")(_ingest_cmd)
+    app.command("analyze")(_analyze_cmd)
 
 
 def _produce_cmd(
@@ -165,12 +166,29 @@ def _storyboard_cmd(
 def _ingest_cmd(
     path: str = typer.Argument(..., help="Clip file or directory of clips."),
     out: Optional[str] = typer.Option(None, "--out", "--output", help="Override the index.json output path."),
-    visual: bool = typer.Option(False, "--visual", help="Also tag sampled frames via vision (currently not implemented)."),
+    visual: bool = typer.Option(False, "--visual", help="Also describe each shot of every video clip with a vision model. Spends money; prints the estimated cost first."),
     estimate: bool = typer.Option(False, "--estimate", help="Dry-run: report duration + cost estimate, no transcription."),
-    parallel: int = typer.Option(4, "--parallel", help="Max concurrent transcription workers (default: 4)."),
+    parallel: int = typer.Option(4, "--parallel", help="Max concurrent transcription workers and, with --visual, vision calls (default: 4)."),
 ) -> int:
     """Index existing footage into a searchable JSON with word timestamps."""
     return _run_ingest_command(path, out, visual, estimate, parallel)
+
+
+def _analyze_cmd(
+    video: str = typer.Argument(..., help="Finished video to analyze."),
+    out: Optional[str] = typer.Option(None, "--out", "--output", help="Output path. Default: <stem>.analysis.json next to the video."),
+    visual: bool = typer.Option(False, "--visual", help="Also describe what is visible in each shot with a vision model. Spends money; prints the estimated cost first."),
+) -> int:
+    """Write the observable facts of a video as JSON: cut times, spoken words, and (with --visual) what each shot shows."""
+    from ..analysis import analyze
+
+    try:
+        result, path = analyze(video, out_path=out, visual=visual)
+    except Exception as e:
+        print(f"Error: analyze failed ({type(e).__name__}: {e})", file=sys.stderr)
+        return 1
+    print(f"✓ Analyzed {result.source.duration_s:.1f}s: {len(result.shots)} shots, {len(result.words)} words → {path}")
+    return 0
 
 
 def _inject_resolution(plan_path: str, resolution: str) -> None:
@@ -470,10 +488,7 @@ def _run_ingest_command(
             estimate=estimate,
             parallel=parallel,
         )
-    except NotImplementedError:
-        print("Error: --visual is not implemented yet; rerun without it.", file=sys.stderr)
-        return 1
-    except (ValueError, FileNotFoundError) as e:
+    except (ValueError, FileNotFoundError, RuntimeError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
 

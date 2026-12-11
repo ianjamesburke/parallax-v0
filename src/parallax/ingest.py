@@ -7,8 +7,8 @@ agent / planner reads this index to pick clips by spoken content.
 Public API: `ingest(target, *, out_path=None, visual=False, estimate=False,
 parallel=4) -> IngestResult`.
 
-The visual hook (Gemini Vision frame tagging) is stubbed for Phase 1.6 — pass
-`visual=True` and you get NotImplementedError. CLI wiring lives elsewhere.
+`visual=True` (paid) also splits each video clip into shots and describes each
+with the same vision call `parallax analyze --visual` uses. CLI wiring lives elsewhere.
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class ClipIndex:
     path: str                                      # absolute path
     duration_s: float
     words: list[dict] = field(default_factory=list)  # [{word, start, end}, ...]
-    visual_tags: list[dict] | None = None            # always None in Phase 1.6
+    shots: list[dict] | None = None                  # analysis.Shot dicts; set only by visual=True on video clips
 
 
 @dataclass
@@ -48,7 +48,7 @@ class IngestResult:
     index_path: Path | None       # where index.json was written; None if --estimate
     clips: list[ClipIndex]
     total_duration_s: float
-    estimated_cost_usd: float     # 0.0 for now (WhisperX is local; visual is stubbed)
+    estimated_cost_usd: float     # 0.0 unless visual=True (WhisperX is local)
 
 
 # ---------------------------------------------------------------------------
@@ -68,24 +68,18 @@ def ingest(
     Args:
         target: a single video/audio file OR a directory (top-level only — no recursion).
         out_path: override for the output index.json location.
-        visual: if True, also tag sampled frames via Gemini Vision. STUBBED in 1.6.
+        visual: if True, also describe every shot of each video clip with a vision model (paid).
         estimate: if True, only probe durations and return a cost estimate — no
             transcription, no index.json written.
-        parallel: max concurrent `transcribe_words` calls. Default 4.
+        parallel: max concurrent `transcribe_words` calls and vision calls. Default 4.
 
     Returns:
         IngestResult.
 
     Raises:
-        NotImplementedError: if visual=True (deferred to follow-up phase).
         FileNotFoundError: if target does not exist.
         ValueError: if target is a directory with no recognized clip files.
     """
-    if visual:
-        raise NotImplementedError(
-            "visual indexing arrives in a follow-up; rerun without --visual."
-        )
-
     target_path = Path(target).expanduser().resolve()
     if not target_path.exists():
         raise FileNotFoundError(f"ingest: target not found: {target_path}")
@@ -100,27 +94,47 @@ def ingest(
 
     total_duration = round(sum(durations.values()), 3)
 
+    # Cut detection is local and free; the shot count is what prices the vision calls.
+    cuts: dict[Path, list[float]] = {}
+    if visual:
+        from . import analysis
+        from .ffmpeg_utils import probe_resolution
+        analysis.require_vision_key()
+        # Audio-only clips have no picture to describe.
+        cuts = {c: analysis.shot_cuts(c, durations[c]) for c in clips if probe_resolution(c) is not None}
+    shot_count = sum(len(c) + 1 for c in cuts.values())
+    cost = shot_count * analysis.SHOT_DESCRIBE_ESTIMATE_USD if cuts else 0.0
+
     if estimate:
-        # WhisperX runs locally and the visual path is stubbed, so cost is $0.00
-        # for now. The flag still earns its keep by surfacing total footage
-        # length without paying any transcription wall-clock cost.
+        # WhisperX runs locally, so only --visual costs money. The flag still
+        # earns its keep by surfacing total footage length without paying any
+        # transcription wall-clock cost.
         clip_records = [
             ClipIndex(path=str(p), duration_s=round(durations[p], 3), words=[])
             for p in clips
         ]
         log.info(
-            "ingest: estimate-only — %d clip(s), %.2fs total, $0.00",
-            len(clips), total_duration,
+            "ingest: estimate-only — %d clip(s), %.2fs total, $%.4f",
+            len(clips), total_duration, cost,
         )
         return IngestResult(
             index_path=None,
             clips=clip_records,
             total_duration_s=total_duration,
-            estimated_cost_usd=0.0,
+            estimated_cost_usd=cost,
         )
 
     # Real path: parallel transcription, then aggregate.
     clip_records = _transcribe_all(clips, durations, parallel=parallel)
+
+    if visual:
+        analysis.print_visual_estimate("ingest --visual", shot_count)
+        for record in clip_records:
+            clip = Path(record.path)
+            if clip in cuts:
+                shots = analysis.build_shots(record.duration_s, cuts[clip], record.words)
+                analysis.describe_shots(clip, shots, parallel=parallel)
+                record.shots = [shot.model_dump() for shot in shots]
 
     index_path = _resolve_out_path(target_path, out_path, single_file_mode)
     _write_index(index_path, clip_records, total_duration)
@@ -130,7 +144,7 @@ def ingest(
         index_path=index_path,
         clips=clip_records,
         total_duration_s=total_duration,
-        estimated_cost_usd=0.0,
+        estimated_cost_usd=cost,
     )
 
 
@@ -242,6 +256,7 @@ def _write_index(index_path: Path, clips: list[ClipIndex], total_duration: float
                 "path": c.path,
                 "duration_s": c.duration_s,
                 "words": c.words,
+                **({"shots": c.shots} if c.shots is not None else {}),
             }
             for c in clips
         ],

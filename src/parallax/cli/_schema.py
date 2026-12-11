@@ -35,6 +35,7 @@ def _command_info(command: Any) -> dict:
 class SchemaTarget(str, Enum):
     brief = "brief"
     plan = "plan"
+    analysis = "analysis"
     cli = "cli"
 
 
@@ -46,7 +47,8 @@ def _schema_cmd(
     target: Optional[SchemaTarget] = typer.Argument(default=None, help="Which schema to emit. Omit to print a human-readable field overview of both."),
     output: Optional[str] = typer.Option(None, "--output", metavar="FILE", help="Write schema to FILE instead of stdout (requires a target)."),
 ) -> int:
-    """Print the brief, plan, or CLI schema (`schema brief`, `schema plan`, `schema cli`)."""
+    """Print the brief, plan, analysis, or CLI schema (`schema brief`, `schema plan`, `schema analysis`, `schema cli`)."""
+    from ..analysis import Analysis
     from ..brief import Brief
     from ..plan import Plan
 
@@ -64,7 +66,7 @@ def _schema_cmd(
         return 0
 
     if target is not None:
-        model = Brief if target == SchemaTarget.brief else Plan
+        model = {SchemaTarget.brief: Brief, SchemaTarget.plan: Plan, SchemaTarget.analysis: Analysis}[target]
         schema = model.model_json_schema()
         if target == SchemaTarget.brief:
             schema["$defs"]["BriefScene"]["properties"].pop("brand_ref", None)
